@@ -35,29 +35,31 @@ const AUTONOMOUS_MOOD_POOL = Object.freeze([
   "thinking"
 ]);
 
-const aiIconMoodState = {
-  mood: "normal",
-  revertTimer: 0
-};
+const aiIconMoodState = { mood: "normal", revertTimer: 0 };
 
-export function getAiIconMood() {
-  return aiIconMoodState.mood;
+function applyMoodWithRevert(stateObj, field, validMoods, mood = "normal", durationMs = 0) {
+  const next = validMoods.includes(mood) ? mood : "normal";
+  if (stateObj.revertTimer) {
+    clearTimeout(stateObj.revertTimer);
+    stateObj.revertTimer = 0;
+  }
+  stateObj[field] = next;
+  if (durationMs > 0 && next !== "normal") {
+    stateObj.revertTimer = setTimeout(() => {
+      stateObj.revertTimer = 0;
+      stateObj[field] = "normal";
+    }, durationMs);
+  }
 }
 
 export function setAiIconMood(mood = "normal", { durationMs = 0 } = {}) {
-  const validMoods = ["normal", "thinking", "listening", "happy", "angry", "alert", "speaking"];
-  const next = validMoods.includes(mood) ? mood : "normal";
-  if (aiIconMoodState.revertTimer) {
-    clearTimeout(aiIconMoodState.revertTimer);
-    aiIconMoodState.revertTimer = 0;
-  }
-  aiIconMoodState.mood = next;
-  if (durationMs > 0 && next !== "normal") {
-    aiIconMoodState.revertTimer = setTimeout(() => {
-      aiIconMoodState.revertTimer = 0;
-      aiIconMoodState.mood = "normal";
-    }, durationMs);
-  }
+  applyMoodWithRevert(
+    aiIconMoodState,
+    "mood",
+    ["normal", "thinking", "listening", "happy", "angry", "alert", "speaking"],
+    mood,
+    durationMs
+  );
 }
 
 function hexToRgb(hex) {
@@ -265,21 +267,9 @@ class ThinkingInteractionEngine {
         ctx.stroke();
         return true;
       }
-      case "chevron-in": {
-        const dir = idx === 0 ? 1 : -1;
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = lw;
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        ctx.moveTo(-dir * hw * 0.75, -hh * 0.65);
-        ctx.lineTo(dir * hw * 0.65, 0);
-        ctx.lineTo(-dir * hw * 0.75, hh * 0.65);
-        ctx.stroke();
-        return true;
-      }
+      case "chevron-in":
       case "chevron-out": {
-        const dir = idx === 0 ? -1 : 1;
+        const dir = (idx === 0 ? 1 : -1) * (this.eyeShape === "chevron-in" ? 1 : -1);
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = lw;
         ctx.lineCap = "round";
@@ -525,7 +515,7 @@ class FlatEyesSphereAnimator {
     };
     this.posAlvo = { ...this.posAtual };
     this.localMood = initialMood || "normal";
-    this.moodRevertTimer = 0;
+    this.revertTimer = 0;
     this.autonomousMoods = Boolean(autonomousMoods);
     this.getAmbientMood = typeof getAmbientMood === "function" ? getAmbientMood : null;
     this.monochrome = Boolean(monochrome);
@@ -577,22 +567,16 @@ class FlatEyesSphereAnimator {
   }
 
   setMood(mood = "normal", { durationMs = 0 } = {}) {
-    const validMoods = [
-      "normal", "thinking", "listening", "happy", "angry", "alert", "speaking",
-      "curious", "sleepy", "sleeping", "worried", "surprised", "wink", "love"
-    ];
-    const next = validMoods.includes(mood) ? mood : "normal";
-    if (this.moodRevertTimer) {
-      clearTimeout(this.moodRevertTimer);
-      this.moodRevertTimer = 0;
-    }
-    this.localMood = next;
-    if (durationMs > 0 && next !== "normal") {
-      this.moodRevertTimer = setTimeout(() => {
-        this.moodRevertTimer = 0;
-        this.localMood = "normal";
-      }, durationMs);
-    }
+    applyMoodWithRevert(
+      this,
+      "localMood",
+      [
+        "normal", "thinking", "listening", "happy", "angry", "alert", "speaking",
+        "curious", "sleepy", "sleeping", "worried", "surprised", "wink", "love"
+      ],
+      mood,
+      durationMs
+    );
   }
 
   setArrowMorph(active) {
@@ -748,21 +732,9 @@ class FlatEyesSphereAnimator {
     }
   }
 
-  _drawPill(ctx, cx, cy, w, h) {
-    const r = Math.min(w, h) / 2;
-    const x = cx - w / 2;
-    const y = cy - h / 2;
+  _drawPill(ctx, cx, cy, w, h, radius = Math.min(w, h) / 2) {
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
+    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, radius);
     ctx.fill();
   }
 
@@ -780,24 +752,17 @@ class FlatEyesSphereAnimator {
     ctx.restore();
   }
 
-  _drawWorriedBrowCut(ctx, cx, cy, w, h, isRightEye, blend) {
+  _drawBrowCut(ctx, cx, cy, w, h, cutRightSide, depthCoeff, blend) {
     if (blend <= 0.01) return;
     ctx.save();
     ctx.fillStyle = "#09090b";
     ctx.beginPath();
     const halfW = w * 0.92;
     const topY = cy - h * 0.58;
-    // Corte diagonal externo (/ \) criando expressao preocupada
-    const cutDepth = h * (-0.08 + 0.52 * blend);
-    if (!isRightEye) {
-      ctx.moveTo(cx - halfW, topY - h * 0.15);
-      ctx.lineTo(cx + halfW, topY - h * 0.15);
-      ctx.lineTo(cx - halfW, topY + cutDepth);
-    } else {
-      ctx.moveTo(cx - halfW, topY - h * 0.15);
-      ctx.lineTo(cx + halfW, topY - h * 0.15);
-      ctx.lineTo(cx + halfW, topY + cutDepth);
-    }
+    const cutDepth = h * (-0.08 + depthCoeff * blend);
+    ctx.moveTo(cx - halfW, topY - h * 0.15);
+    ctx.lineTo(cx + halfW, topY - h * 0.15);
+    ctx.lineTo(cutRightSide ? cx + halfW : cx - halfW, topY + cutDepth);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -812,32 +777,8 @@ class FlatEyesSphereAnimator {
     ctx.lineWidth = Math.max(1.6, w * 0.36);
     ctx.lineCap = "round";
     ctx.beginPath();
-    // Arco para baixo (u u) de olho fechado dormindo
     ctx.arc(cx, cy - arcRadius * 0.25, arcRadius, Math.PI * 0.14, Math.PI * 0.86, false);
     ctx.stroke();
-    ctx.restore();
-  }
-
-  _drawAngryBrowCut(ctx, cx, cy, w, h, isRightEye, blend) {
-    if (blend <= 0.01) return;
-    ctx.save();
-    ctx.fillStyle = "#09090b";
-    ctx.beginPath();
-    const halfW = w * 0.92;
-    const topY = cy - h * 0.58;
-    // Desce suavemente a palpebra diagonal de fora do olho ate o angulo bravo (\ /)
-    const cutDepth = h * (-0.08 + 0.58 * blend);
-    if (!isRightEye) {
-      ctx.moveTo(cx - halfW, topY - h * 0.15);
-      ctx.lineTo(cx + halfW, topY - h * 0.15);
-      ctx.lineTo(cx + halfW, topY + cutDepth);
-    } else {
-      ctx.moveTo(cx - halfW, topY - h * 0.15);
-      ctx.lineTo(cx + halfW, topY - h * 0.15);
-      ctx.lineTo(cx - halfW, topY + cutDepth);
-    }
-    ctx.closePath();
-    ctx.fill();
     ctx.restore();
   }
 
@@ -1098,10 +1039,10 @@ class FlatEyesSphereAnimator {
         ctx.restore();
 
         if (this.angryBlend > 0.01 && suppression > 0.05) {
-          this._drawAngryBrowCut(ctx, ex, ey, drawW, drawH, idx === 1, this.angryBlend * suppression);
+          this._drawBrowCut(ctx, ex, ey, drawW, drawH, idx === 0, 0.58, this.angryBlend * suppression);
         }
         if (this.worriedBlend > 0.01 && suppression > 0.05) {
-          this._drawWorriedBrowCut(ctx, ex, ey, drawW, drawH, idx === 1, this.worriedBlend * suppression);
+          this._drawBrowCut(ctx, ex, ey, drawW, drawH, idx === 1, 0.52, this.worriedBlend * suppression);
         }
       }
 
@@ -1148,23 +1089,10 @@ class FlatEyesSphereAnimator {
     if (this.stopBlend > 0.02) {
       const sqSize = size * (0.16 + 0.14 * this.stopBlend);
       const r = Math.max(1.5, sqSize * 0.24);
-      const sx = half - sqSize / 2;
-      const sy = half - sqSize / 2;
       ctx.save();
       ctx.globalAlpha = Math.min(1, this.stopBlend * 1.15);
       ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.moveTo(sx + r, sy);
-      ctx.lineTo(sx + sqSize - r, sy);
-      ctx.quadraticCurveTo(sx + sqSize, sy, sx + sqSize, sy + r);
-      ctx.lineTo(sx + sqSize, sy + sqSize - r);
-      ctx.quadraticCurveTo(sx + sqSize, sy + sqSize, sx + sqSize - r, sy + sqSize);
-      ctx.lineTo(sx + r, sy + sqSize);
-      ctx.quadraticCurveTo(sx, sy + sqSize, sx, sy + sqSize - r);
-      ctx.lineTo(sx, sy + r);
-      ctx.quadraticCurveTo(sx, sy, sx + r, sy);
-      ctx.closePath();
-      ctx.fill();
+      this._drawPill(ctx, half, half, sqSize, sqSize, r);
       ctx.restore();
     }
 
@@ -1616,16 +1544,6 @@ export class ThinkingPhraseCycler {
     this.swapTimerId = 0;
     this.index = 0;
     this.targetEl = null;
-  }
-
-  setPhrases(phrases) {
-    if (!Array.isArray(phrases) || !phrases.length) return;
-    this.phrases = [...phrases];
-    this.index = 0;
-    if (this.targetEl?.isConnected) {
-      this._applyTextWithFade(this.phrases[0]);
-      this._scheduleNext();
-    }
   }
 
   _applyTextWithFade(nextText) {

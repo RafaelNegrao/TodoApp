@@ -152,19 +152,13 @@ $uploadUrl = $release.upload_url -replace '\{\?.*\}', ''
 $uploadUri = "${uploadUrl}?name=$assetName"
 
 Write-Host "Uploading $assetName..."
-$uploadHeaders = @{
-    'Accept'               = 'application/vnd.github+json'
-    'Authorization'        = "Bearer $env:GITHUB_TOKEN"
-    'X-GitHub-Api-Version' = '2022-11-28'
-    'User-Agent'           = 'TodoApp-Release-Script'
-}
 
 try {
     $assetBytes = [System.IO.File]::ReadAllBytes($assetPath)
     Invoke-RestMethod `
         -Uri $uploadUri `
         -Method Post `
-        -Headers $uploadHeaders `
+        -Headers $headers `
         -Body $assetBytes `
         -ContentType 'application/octet-stream' | Out-Null
 } catch {

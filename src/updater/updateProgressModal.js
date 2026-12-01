@@ -1,21 +1,14 @@
-// Custom update progress modal:
-//   - phase status text
-//   - animated progress bar (fill + shimmer)
-//   - percentage and bytes counter
-//   - error state with a "Fechar" button so the user is never stuck
+import { formatFileSize } from "../utils/common.js";
 
 const PHASES = {
   preparing: "Preparing update…",
   downloading: "Downloading new version…",
   installing: "Applying update…",
-  restarting: "Opening new version…",
+  restarting: "Opening new version…"
 };
 
-const state = {
-  total: 0,
-  downloaded: 0,
-};
-
+const state = { total: 0, downloaded: 0 };
+const formatBytes = n => formatFileSize(n, { compactLarge: true });
 let backdropEl = null;
 
 function build() {
@@ -48,18 +41,6 @@ function build() {
   document.body.appendChild(root);
   backdropEl = root;
   return root;
-}
-
-function formatBytes(n) {
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const units = ["B", "KB", "MB", "GB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
 export function openUpdateProgressModal() {
@@ -166,6 +147,6 @@ export function showUpdateProgressError(message) {
   });
 }
 
-export function closeUpdateProgressModal() {
+function closeUpdateProgressModal() {
   if (backdropEl) backdropEl.hidden = true;
 }

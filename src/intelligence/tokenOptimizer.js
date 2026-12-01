@@ -1,5 +1,4 @@
-// Arquitetura modular de otimizacao de System Prompt, Contexto de Conversa,
-// Orçamento de Tokens (Token Budget) e Telemetria de Consumo (SOLID / OOP).
+import { tokenizeNormalized } from "../utils/common.js";
 
 export const MODULE_IDS = Object.freeze({
   CORE: "core",
@@ -8,6 +7,7 @@ export const MODULE_IDS = Object.freeze({
   CANVAS: "canvas",
   FLOWCHARTS: "flowcharts",
   TABLES: "tables",
+  DOCUMENTS: "documents",
   MEMORY: "memory",
   ATTACHMENTS: "attachments",
   INTERNET: "internet",
@@ -32,18 +32,18 @@ const MODEL_PRICING_PER_1M_USD = Object.freeze({
 
 export function estimateTextTokens(text) {
   const str = String(text || "");
-  if (!str) return 0;
-  return Math.max(1, Math.ceil(str.length / 3.8));
+  return str ? Math.max(1, Math.ceil(str.length / 3.8)) : 0;
 }
 
-function tokenizeNormalized(text) {
-  return String(text || "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter(w => w.length >= 3);
+function estimateTurnTokens(msg) {
+  if (!msg) return 0;
+  return (
+    estimateTextTokens(msg.text || "") +
+    (msg.attachments || []).reduce(
+      (acc, a) => acc + estimateTextTokens(a.text_content || "") + (a.data_base64 ? 258 : 0),
+      0
+    )
+  );
 }
 
 export class PromptModuleRegistry {
@@ -60,7 +60,7 @@ export class PromptModuleRegistry {
         "TODOCOMPANION FULL APP KNOWLEDGE (100%):",
         "- Hierarchy: Users/Projects (left rail) -> Tasks (tasks sidebar: status, priority, criticality, start/end dates, Alarms & Reminders with custom sounds + Windows topmost overlay) -> Infinite 2D Canvas.",
         "- Canvas Cards: rich text, checklists ('[ ]'/'[x]'), 8 card colors (default/blue/emerald/amber/orange/rose/violet/slate), 2D flowcharts with ports & arrows, Excel-formula tables, inline video/audio/image/document attachments with per-attachment AI Q&A (Video or Audio-Only extraction).",
-        "- Right Sidebars: AI Chat, Instant Translator (both detachable into floating always-on-top mini-windows), and Attachments sidebar ('Colocar no card' for any file/video/audio/image + Screen+Audio or Audio-Only recording).",
+        "- Right Sidebars: AI Chat (with native document generation: PDF, Excel/XLSX, PowerPoint/PPTX, Word/DOCX, Markdown, CSV, HTML from scratch or directly from task cards/flows), Instant Translator (both detachable into floating always-on-top mini-windows), and Attachments sidebar ('Colocar no card' for any file/video/audio/image + Screen+Audio or Audio-Only recording).",
         "- System & Settings: themes (claude-dark/light-claude/dracula), card font size, link styles/arrows, AI icon style (dodecahedron/flat-eyes + ring color, moods, 256 thinking eye animations), alarm sound, Windows autostart, screen-share protection (WDA_EXCLUDEFROMCAPTURE), and animated AI icon in Windows system tray when closed (×)."
       ].join("\n"),
 
@@ -100,6 +100,16 @@ export class PromptModuleRegistry {
         "TABLES:",
         "- Use `create_table_card` (`hasCheckboxes:true` puts '[ ]'/'[x]' in col 0). Supports Excel formulas (SUM/SOMA, AVERAGE/MEDIA, IF/SE, SUMIF/SOMASE, VLOOKUP/PROCV). Per-row links use 0-indexed `fromRow`/`toRow` in `connect_cards`.",
         "  * {\"type\":\"create_table_card\",\"hasCheckboxes\":false|true,\"rows\":[[\"Col1\",\"Col2\"],[\"V1\",\"=SOMA(B2:B2)\"]],\"parentCardId\":\"opt_id\"}"
+      ].join("\n"),
+
+      [MODULE_IDS.DOCUMENTS]: [
+        "DOCUMENT GENERATION (PDF, EXCEL/XLSX, POWERPOINT/PPTX, WORD/DOCX, MD, CSV, HTML, TXT):",
+        "- MANDATORY: Whenever the user asks to generate, create, export, or give a PDF, Excel/XLSX, PowerPoint/PPTX, Word/DOCX, CSV, HTML, or Markdown file, you MUST emit a `generate_document` action inside [[APP_ACTIONS]].",
+        "- NEVER invent or print fake links like `@[name](attachment:...)` in plain text — the app generates and saves the real file ONLY when you emit `generate_document`.",
+        "- To organize/export the active task or its cards into a flowchart PDF or other doc, set `\"fromTaskCards\":true` (and optionally also pass curated `flow`, `sections`, `slides`, or `sheets`).",
+        "- Minimal example:",
+        "  * {\"type\":\"generate_document\",\"format\":\"pdf\",\"fileName\":\"fluxo-task.pdf\",\"title\":\"Fluxo da Task\",\"fromTaskCards\":true,\"flow\":[{\"title\":\"Etapa 1\",\"description\":\"...\",\"color\":\"blue\",\"next\":[\"Etapa 2\"]}]}",
+        "- Other formats: `xlsx` (with `sheets:[{name,headers,rows}]`), `pptx` (with `slides:[{title,subtitle,bullets}]`), `docx` (with `sections:[{heading,body,bullets,table}]`), `md`, `csv`, `html`, `txt`. Optional flags: `attachToCard:true`, `createCard:true`, `openFile:true`."
       ].join("\n"),
 
       [MODULE_IDS.MEMORY]: [
@@ -202,6 +212,12 @@ export class PromptModuleRegistry {
     }
 
     if (
+      /\b(pdf|xlsx|excel|planilha|pptx|ppt|powerpoint|slides?|apresenta[cç][aã]o|docx|word|documento|documentos|doc|relat[oó]rio|export[ae]r?|ger[ae]r?\s+(?:um\s+|o\s+)?(?:pdf|doc|docx|excel|xlsx|pptx|slide|arquivo|relat[oó]rio|fluxo|csv|markdown|html)|markdown|csv|html)\b/i.test(lower)
+    ) {
+      active.add(MODULE_IDS.DOCUMENTS);
+    }
+
+    if (
       hasProjectMemories ||
       hasPastConversations ||
       /\b(mem[oó]ria|lembr[ea]|decis[aã]o|hist[oó]rico|conversa anterior|conversas anteriores|duplicad|inconsist|auditoria|atrasad)\b/i.test(lower)
@@ -235,6 +251,7 @@ export class PromptModuleRegistry {
       MODULE_IDS.CANVAS,
       MODULE_IDS.FLOWCHARTS,
       MODULE_IDS.TABLES,
+      MODULE_IDS.DOCUMENTS,
       MODULE_IDS.MEMORY,
       MODULE_IDS.SETTINGS
     ];
@@ -248,6 +265,7 @@ export class PromptModuleRegistry {
       MODULE_IDS.CANVAS,
       MODULE_IDS.FLOWCHARTS,
       MODULE_IDS.TABLES,
+      MODULE_IDS.DOCUMENTS,
       MODULE_IDS.MEMORY,
       MODULE_IDS.SETTINGS,
       MODULE_IDS.QUESTIONS
@@ -285,13 +303,6 @@ export class ConversationContextManager {
     this.recentWindowSize = recentWindowSize;
     this.maxSummaryChars = maxSummaryChars;
     this.maxRetrievedOlderMessages = maxRetrievedOlderMessages;
-  }
-
-  setRecentWindowSize(size) {
-    const parsed = Number(size);
-    if (Number.isFinite(parsed) && parsed >= 2 && parsed <= 20) {
-      this.recentWindowSize = Math.round(parsed);
-    }
   }
 
   cleanHistory(messages = []) {
@@ -447,13 +458,7 @@ export class ConversationContextManager {
       });
     }
 
-    const currentMsg = payloadMessages[payloadMessages.length - 1];
-    const userInputTokensEstimate =
-      estimateTextTokens(currentMsg?.text || "") +
-      (currentMsg?.attachments || []).reduce(
-        (acc, a) => acc + estimateTextTokens(a.text_content || "") + (a.data_base64 ? 258 : 0),
-        0
-      );
+    const userInputTokensEstimate = estimateTurnTokens(payloadMessages[payloadMessages.length - 1]);
 
     const historyTokensEstimate = payloadMessages
       .slice(fullSummaryBlock ? 1 : 0, -1)
@@ -527,13 +532,7 @@ export class TokenBudgetManager {
       msgs.slice(0, -1).reduce((sum, m) => sum + estimateTextTokens(m.text), 0);
 
     let historyTokens = calcHistoryTokens();
-    const lastMsg = msgs[msgs.length - 1];
-    let userInputTokens =
-      estimateTextTokens(lastMsg?.text || "") +
-      (lastMsg?.attachments || []).reduce(
-        (acc, a) => acc + estimateTextTokens(a.text_content || "") + (a.data_base64 ? 258 : 0),
-        0
-      );
+    const userInputTokens = estimateTurnTokens(msgs[msgs.length - 1]);
 
     let totalEstimated =
       systemCoreTokens + dynamicInstructionTokens + stateTokens + historyTokens + userInputTokens;

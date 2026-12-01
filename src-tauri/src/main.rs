@@ -766,105 +766,48 @@ fn db_ai_activity_list(
     db::list_ai_activity(&conn, limit.unwrap_or(50))
 }
 
-fn escape_xml_text(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReminderOverlayItem {
+    alert_id: String,
+    title: String,
+    subtitle: String,
+    is_alarm: bool,
+    user_id: String,
+    task_id: String,
 }
 
-#[tauri::command]
-fn send_windows_notification(title: String, body: String, is_alarm: Option<bool>) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-        let safe_title = escape_xml_text(title.trim());
-        let safe_body = escape_xml_text(body.trim());
-        let alarm = is_alarm.unwrap_or(false);
-        let scenario = if alarm { "alarm" } else { "reminder" };
-        let audio_src = if alarm {
-            "ms-winsoundevent:Notification.Looping.Alarm"
-        } else {
-            "ms-winsoundevent:Notification.Reminder"
-        };
-
-        let xml = format!(
-            "<toast scenario=\"{scenario}\"><visual><binding template=\"ToastGeneric\"><text>{safe_title}</text><text>{safe_body}</text></binding></visual><audio src=\"{audio_src}\"/></toast>"
-        );
-        let ps_xml = xml.replace('\'', "''");
-        let ps_title = title.trim().replace('\'', "''");
-        let ps_body = body.trim().replace('\'', "''");
-        let script = format!(
-            "$ok = $false; \
-             try {{ \
-               [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
-               [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
-               $doc = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-               $doc.LoadXml('{ps_xml}'); \
-               $toast = New-Object Windows.UI.Notifications.ToastNotification $doc; \
-               $appId = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
-               [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast); \
-               $ok = $true; \
-             }} catch {{ $ok = $false }}; \
-             if (-not $ok) {{ \
-               Add-Type -AssemblyName System.Windows.Forms; \
-               $n = New-Object System.Windows.Forms.NotifyIcon; \
-               $n.Icon = [System.Drawing.SystemIcons]::Information; \
-               $n.Visible = $true; \
-               $n.ShowBalloonTip(8000, '{ps_title}', '{ps_body}', [System.Windows.Forms.ToolTipIcon]::Info); \
-               Start-Sleep -Milliseconds 9000; \
-               $n.Dispose(); \
-             }}"
-        );
-
-        std::thread::spawn(move || {
-            let _ = std::process::Command::new("powershell.exe")
-                .creation_flags(CREATE_NO_WINDOW)
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-Command",
-                    &script,
-                ])
-                .output();
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, body, is_alarm);
-    }
-    Ok(())
+#[derive(Default)]
+struct ReminderOverlayData {
+    items: Vec<ReminderOverlayItem>,
+    window_label: Option<String>,
+    window_height: f64,
+    generation: u64,
 }
 
-fn url_encode_query_value(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char);
-            }
-            _ => {
-                out.push_str(&format!("%{:02X}", byte));
-            }
-        }
+#[derive(Default)]
+struct ReminderOverlayState(Mutex<ReminderOverlayData>);
+
+const REMINDER_OVERLAY_WIDTH: f64 = 466.0;
+const REMINDER_OVERLAY_CARD_H: f64 = 50.0;
+const REMINDER_OVERLAY_GAP: f64 = 8.0;
+const REMINDER_OVERLAY_PAD_Y: f64 = 40.0;
+const REMINDER_OVERLAY_MAX_VISIBLE: usize = 5;
+
+fn reminder_overlay_height(count: usize) -> f64 {
+    if count <= 1 {
+        return 90.0;
     }
-    out
+    let n = count.clamp(1, REMINDER_OVERLAY_MAX_VISIBLE) as f64;
+    REMINDER_OVERLAY_PAD_Y + n * REMINDER_OVERLAY_CARD_H + (n - 1.0) * REMINDER_OVERLAY_GAP
 }
 
 #[cfg(target_os = "windows")]
 fn promote_overlay_topmost(window: &tauri::WebviewWindow) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
     };
     if let Ok(raw_hwnd) = window.hwnd() {
         let hwnd = HWND(raw_hwnd.0);
@@ -877,118 +820,265 @@ fn promote_overlay_topmost(window: &tauri::WebviewWindow) {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_ASYNCWINDOWPOS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
     }
 }
 
-#[tauri::command]
-async fn show_reminder_overlay(
-    app: tauri::AppHandle,
-    title: String,
-    subtitle: String,
-    is_alarm: Option<bool>,
-    user_id: Option<String>,
-    task_id: Option<String>,
-) -> Result<bool, String> {
-    let alarm = is_alarm.unwrap_or(false);
-    if let Some(main_win) = app.get_webview_window("main") {
-        let visible = main_win.is_visible().unwrap_or(true);
-        let minimized = main_win.is_minimized().unwrap_or(false);
-        let focused = main_win.is_focused().unwrap_or(false);
-        if visible && !minimized && focused {
-            return Ok(false);
+fn sync_reminder_overlay_window(
+    app: &tauri::AppHandle,
+    state: &tauri::State<'_, ReminderOverlayState>,
+) -> Result<(), String> {
+    let (items, target_h, reuse_label, new_label, old_label) = {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.items.is_empty() {
+            let old = guard.window_label.take();
+            guard.window_height = 0.0;
+            (Vec::new(), 0.0, None, None, old)
+        } else {
+            let h = reminder_overlay_height(guard.items.len());
+            let same_height = (guard.window_height - h).abs() < 1.0;
+            if same_height {
+                if let Some(ref existing_label) = guard.window_label {
+                    if app.get_webview_window(existing_label).is_some() {
+                        (guard.items.clone(), h, Some(existing_label.clone()), None, None)
+                    } else {
+                        guard.generation += 1;
+                        let next_label = format!("reminder-overlay-{}", guard.generation);
+                        let old = guard.window_label.replace(next_label.clone());
+                        guard.window_height = h;
+                        (guard.items.clone(), h, None, Some(next_label), old)
+                    }
+                } else {
+                    guard.generation += 1;
+                    let next_label = format!("reminder-overlay-{}", guard.generation);
+                    guard.window_label = Some(next_label.clone());
+                    guard.window_height = h;
+                    (guard.items.clone(), h, None, Some(next_label), None)
+                }
+            } else {
+                guard.generation += 1;
+                let next_label = format!("reminder-overlay-{}", guard.generation);
+                let old = guard.window_label.replace(next_label.clone());
+                guard.window_height = h;
+                (guard.items.clone(), h, None, Some(next_label), old)
+            }
         }
+    };
+
+    if items.is_empty() {
+        if let Some(label) = old_label {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.close();
+            }
+        }
+        return Ok(());
     }
 
-    if let Some(existing) = app.get_webview_window("reminder-overlay") {
-        let _ = existing.emit(
-            "reminder-overlay-update",
-            serde_json::json!({
-                "title": title,
-                "subtitle": subtitle,
-                "isAlarm": alarm,
-                "userId": user_id.unwrap_or_default(),
-                "taskId": task_id.unwrap_or_default(),
-            }),
-        );
-        let _ = existing.set_always_on_top(true);
-        let _ = existing.show();
-        #[cfg(target_os = "windows")]
-        promote_overlay_topmost(&existing);
-        return Ok(true);
+    if let Some(label) = reuse_label {
+        let _ = app.emit("reminder-overlay-sync", &items);
+        if let Some(existing) = app.get_webview_window(&label) {
+            let _ = existing.set_always_on_top(true);
+            let _ = existing.show();
+            #[cfg(target_os = "windows")]
+            promote_overlay_topmost(&existing);
+        }
+        return Ok(());
     }
 
-    let query = format!(
-        "reminder-overlay.html?title={}&subtitle={}&alarm={}&userId={}&taskId={}",
-        url_encode_query_value(&title),
-        url_encode_query_value(&subtitle),
-        if alarm { "1" } else { "0" },
-        url_encode_query_value(user_id.as_deref().unwrap_or("")),
-        url_encode_query_value(task_id.as_deref().unwrap_or("")),
-    );
+    let label = match new_label {
+        Some(l) => l,
+        None => return Ok(()),
+    };
 
-    let win_w = 520.0_f64;
-    let win_h = 74.0_f64;
     let mut pos_x = 400.0_f64;
     let mut pos_y = 18.0_f64;
-
     if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
         let logical_w = monitor.size().width as f64 / scale;
         let logical_x = monitor.position().x as f64 / scale;
         let logical_y = monitor.position().y as f64 / scale;
-        pos_x = logical_x + ((logical_w - win_w) / 2.0).max(0.0);
+        pos_x = logical_x + ((logical_w - REMINDER_OVERLAY_WIDTH) / 2.0).max(0.0);
         pos_y = logical_y + 18.0;
     }
 
-    let overlay = tauri::WebviewWindowBuilder::new(&app, "reminder-overlay", tauri::WebviewUrl::App(query.into()))
-        .title("TODOCompanion Alert")
-        .inner_size(win_w, win_h)
-        .position(pos_x, pos_y)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        .visible(true)
-        .build()
-        .map_err(|e| format!("Falha ao abrir alerta flutuante: {e}"))?;
+    let overlay = tauri::WebviewWindowBuilder::new(
+        app,
+        &label,
+        tauri::WebviewUrl::App("reminder-overlay.html".into()),
+    )
+    .title("TODOCompanion Alert")
+    .inner_size(REMINDER_OVERLAY_WIDTH, target_h)
+    .position(pos_x, pos_y)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .focused(false)
+    .visible(true)
+    .build()
+    .map_err(|err| format!("Falha ao abrir alerta flutuante: {err}"))?;
+
+    if let Some(prev_label) = old_label {
+        if let Some(prev_win) = app.get_webview_window(&prev_label) {
+            let _ = prev_win.close();
+        }
+    }
+
+    let app_for_close = app.clone();
+    let label_for_close = label.clone();
+    overlay.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            let state = app_for_close.state::<ReminderOverlayState>();
+            let was_current_and_non_empty = if let Ok(mut guard) = state.0.lock() {
+                if guard.window_label.as_deref() == Some(label_for_close.as_str()) {
+                    let non_empty = !guard.items.is_empty();
+                    guard.items.clear();
+                    guard.window_label = None;
+                    guard.window_height = 0.0;
+                    non_empty
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if was_current_and_non_empty {
+                let _ = app_for_close.emit("reminder-overlay-closed", ());
+            }
+        }
+    });
 
     #[cfg(target_os = "windows")]
     {
         promote_overlay_topmost(&overlay);
         let app_clone = app.clone();
+        let label_clone = label.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
-            if let Some(win) = app_clone.get_webview_window("reminder-overlay") {
+            if let Some(win) = app_clone.get_webview_window(&label_clone) {
                 let _ = win.set_always_on_top(true);
                 promote_overlay_topmost(&win);
             }
         });
     }
 
+    Ok(())
+}
+
+#[tauri::command]
+fn get_reminder_overlays(
+    state: tauri::State<'_, ReminderOverlayState>,
+) -> Vec<ReminderOverlayItem> {
+    state.0.lock().unwrap_or_else(|e| e.into_inner()).items.clone()
+}
+
+#[tauri::command]
+async fn set_reminder_overlay_expanded(
+    _app: tauri::AppHandle,
+    _state: tauri::State<'_, ReminderOverlayState>,
+    _expanded: bool,
+) -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+async fn show_reminder_overlay(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ReminderOverlayState>,
+    alert_id: Option<String>,
+    title: String,
+    subtitle: String,
+    is_alarm: Option<bool>,
+    user_id: Option<String>,
+    task_id: Option<String>,
+) -> Result<bool, String> {
+    let uid = user_id.unwrap_or_default();
+    let tid = task_id.unwrap_or_default();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let resolved_alert_id = alert_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("alert-{tid}-{ts}"));
+    let item = ReminderOverlayItem {
+        alert_id: resolved_alert_id,
+        title,
+        subtitle,
+        is_alarm: is_alarm.unwrap_or(false),
+        user_id: uid,
+        task_id: tid,
+    };
+
+    {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.items.retain(|x| {
+            x.alert_id != item.alert_id
+                && (item.task_id.is_empty()
+                    || x.task_id != item.task_id
+                    || x.user_id != item.user_id)
+        });
+        guard.items.insert(0, item);
+    }
+
+    sync_reminder_overlay_window(&app, &state)?;
     Ok(true)
 }
 
 #[tauri::command]
-async fn close_reminder_overlay(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("reminder-overlay") {
-        let _ = win.close();
+async fn close_reminder_overlay(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ReminderOverlayState>,
+    alert_id: Option<String>,
+) -> Result<(), String> {
+    {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(id) = alert_id.filter(|s| !s.trim().is_empty()) {
+            guard.items.retain(|x| x.alert_id != id);
+        } else {
+            guard.items.clear();
+        }
     }
-    Ok(())
+    sync_reminder_overlay_window(&app, &state)
 }
 
 #[tauri::command]
 async fn reminder_overlay_action(
     app: tauri::AppHandle,
+    state: tauri::State<'_, ReminderOverlayState>,
     action: String,
+    alert_id: Option<String>,
     user_id: Option<String>,
     task_id: Option<String>,
-) -> Result<(), String> {
+) -> Result<Vec<ReminderOverlayItem>, String> {
+    let resolved_alert_id = alert_id.unwrap_or_default();
+    let uid = user_id.unwrap_or_default();
+    let tid = task_id.unwrap_or_default();
+
+    let (remaining, removed_alert_id) = {
+        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut removed_id = resolved_alert_id.clone();
+        if !resolved_alert_id.is_empty() {
+            guard.items.retain(|x| x.alert_id != resolved_alert_id);
+        } else if !tid.is_empty() {
+            if let Some(pos) = guard
+                .items
+                .iter()
+                .position(|x| x.task_id == tid && (uid.is_empty() || x.user_id == uid))
+            {
+                removed_id = guard.items.remove(pos).alert_id;
+            }
+        } else if !guard.items.is_empty() {
+            removed_id = guard.items.remove(0).alert_id;
+        }
+        (guard.items.clone(), removed_id)
+    };
+    let has_active_alarms = remaining.iter().any(|x| x.is_alarm);
+
     if action == "open" {
         set_ai_tray_mode(&app, false, None, None);
         if let Some(main_win) = app.get_webview_window("main") {
@@ -998,18 +1088,21 @@ async fn reminder_overlay_action(
             let _ = main_win.set_focus();
         }
     }
+
     let _ = app.emit(
         "reminder-overlay-action",
         serde_json::json!({
             "action": action,
-            "userId": user_id.unwrap_or_default(),
-            "taskId": task_id.unwrap_or_default(),
+            "alertId": removed_alert_id,
+            "userId": uid,
+            "taskId": tid,
+            "hasActiveAlarms": has_active_alarms,
+            "remainingCount": remaining.len(),
         }),
     );
-    if let Some(win) = app.get_webview_window("reminder-overlay") {
-        let _ = win.close();
-    }
-    Ok(())
+
+    sync_reminder_overlay_window(&app, &state)?;
+    Ok(remaining)
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -7595,6 +7688,7 @@ fn main() {
             app.manage(NativeScreenRecorderState::default());
             app.manage(FloatingTranslatorState::default());
             app.manage(DesktopAiFabState::default());
+            app.manage(ReminderOverlayState::default());
 
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
@@ -7649,7 +7743,8 @@ fn main() {
             db_memory_delete,
             db_ai_activity_log,
             db_ai_activity_list,
-            send_windows_notification,
+            get_reminder_overlays,
+            set_reminder_overlay_expanded,
             show_reminder_overlay,
             close_reminder_overlay,
             reminder_overlay_action,

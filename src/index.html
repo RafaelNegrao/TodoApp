@@ -1,30 +1,51 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TODOCompanion</title>
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./reminder-pill.css" />
   <link rel="stylesheet" href="./updater/updater.css" />
   <script>
-    (function () {
+    (() => {
       try {
-        var theme = localStorage.getItem("todocompanion.settings.theme");
-        if (theme && theme !== "claude-dark") {
-          document.documentElement.dataset.theme = theme;
+        const theme = localStorage.getItem("todocompanion.settings.theme");
+        if (theme && theme !== "claude-dark") document.documentElement.dataset.theme = theme;
+        const num = parseInt(localStorage.getItem("todocompanion.settings.cardFontSize"), 10);
+        if (!Number.isNaN(num) && num >= 10 && num <= 36) {
+          document.documentElement.style.setProperty("--card-font-size", `${num}px`);
         }
-        var fontSize = localStorage.getItem("todocompanion.settings.cardFontSize");
-        var num = parseInt(fontSize, 10);
-        if (!isNaN(num) && num >= 1 && num <= 99) {
-          document.documentElement.style.setProperty("--card-font-size", num + "px");
-        }
-      } catch (e) { }
+      } catch (_) {}
     })();
   </script>
 </head>
 
 <body>
+  <svg hidden aria-hidden="true">
+    <defs>
+      <symbol id="icon-translator" viewBox="0 0 24 24">
+        <path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" />
+      </symbol>
+      <symbol id="icon-settings-gear" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24">
+        <path d="M18 6 6 18M6 6l12 12" />
+      </symbol>
+      <symbol id="icon-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" />
+      </symbol>
+      <symbol id="icon-chevron-down" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
+      <symbol id="icon-arrow-right" viewBox="0 0 24 24">
+        <path d="M5 12h14" /><path d="m13 6 6 6-6 6" />
+      </symbol>
+    </defs>
+  </svg>
   <div id="app">
     <section class="panel" aria-label="TODOCompanion">
       <header class="topbar" data-tauri-drag-region>
@@ -38,14 +59,7 @@
         <div class="topbar-actions">
           <button class="topbar-action" id="openAiTranslatorButton" type="button" aria-label="AI Instant Translator"
             title="AI Instant Translator">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m5 8 6 6" />
-              <path d="m4 14 6-6 2-3" />
-              <path d="M2 5h12" />
-              <path d="M7 2h1" />
-              <path d="m22 22-5-10-5 10" />
-              <path d="M14 18h6" />
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-translator" /></svg>
           </button>
           <button class="topbar-action" id="openSearchButton" type="button" aria-label="Search" title="Search">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -54,29 +68,19 @@
             </svg>
           </button>
           <button class="topbar-action" id="openSettingsButton" type="button" aria-label="Settings" title="Settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path
-                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-settings-gear" /></svg>
           </button>
           <span class="topbar-divider" aria-hidden="true"></span>
           <button class="topbar-action" id="minimizeAppButton" type="button" aria-label="Minimize" title="Minimize">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 18h12" />
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18h12" /></svg>
           </button>
           <button class="topbar-action" id="maximizeAppButton" type="button" aria-label="Maximize"
             title="Maximize / Restore">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="5" y="5" width="14" height="14" rx="1.5" />
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5" /></svg>
           </button>
           <button class="topbar-action topbar-close" id="closeAppButton" type="button" aria-label="Close"
             title="Close application">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close" /></svg>
           </button>
         </div>
       </header>
@@ -90,9 +94,7 @@
           </div>
           <div class="users-rail-list" id="usersRailList" role="tablist" aria-label="Users list"></div>
           <button class="users-rail-add" id="addBoardButton" type="button" aria-label="New user" title="New user"><svg
-              class="icon" viewBox="0 0 24 24">
-              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" />
-            </svg> <span>New user</span></button>
+              class="icon" viewBox="0 0 24 24"><use href="#icon-plus" /></svg> <span>New user</span></button>
         </aside>
         <aside class="tasks-sidebar" id="tasksSidebar" aria-label="Tasks by user">
           <div class="tasks-sidebar-resizer" id="tasksSidebarResizer" title="Drag to resize (double click to reset)">
@@ -126,14 +128,12 @@
           </div>
           <div class="user-task-list" id="userTaskList"></div>
           <button class="dock-add" id="addUserTaskButton" type="button" aria-label="New main task"
-            title="New main task"><svg class="icon" viewBox="0 0 24 24">
-              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" />
-            </svg> <span>New task</span></button>
+            title="New main task"><svg class="icon" viewBox="0 0 24 24"><use href="#icon-plus" /></svg> <span>New task</span></button>
         </aside>
         <main class="board-shell">
           <div class="canvas-meta-overlay" id="canvasMetaOverlay" aria-label="Main task details">
             <div class="canvas-meta-left">
-              <div class="overlay-user-badge" id="overlayUserBadge">
+              <div class="overlay-user-badge">
                 <span class="overlay-user-avatar" id="overlayUserAvatar"></span>
                 <span class="overlay-user-name" id="overlayUserName"></span>
               </div>
@@ -141,7 +141,7 @@
                 stroke-width="1.6" aria-hidden="true">
                 <path d="M6 3.5l4.5 4.5L6 12.5" />
               </svg>
-              <div class="overlay-task-badge" id="overlayTaskBadge">
+              <div class="overlay-task-badge">
                 <span class="overlay-task-id" id="overlayTaskId"></span>
                 <span class="overlay-task-title" id="overlayTaskTitle"></span>
               </div>
@@ -176,7 +176,7 @@
               </div>
 
               <div class="overlay-field-group">
-                <label class="overlay-field-item overlay-criticality-field">
+                <label class="overlay-field-item">
                   <span class="overlay-field-label">Criticality</span>
                   <div class="overlay-criticality crit-0" id="overlayCriticalityControl">
                     <div class="crit-track">
@@ -191,7 +191,7 @@
               </div>
             </div>
 
-            <div class="canvas-meta-actions" id="canvasMetaActions">
+            <div class="canvas-meta-actions">
               <button class="canvas-organize-button" id="organizeCanvasButton" type="button" aria-label="Organize cards"
                 title="Organize cards"></button>
               <button class="canvas-center-button" id="centerCanvasButton" type="button" aria-label="Center tasks"
@@ -220,7 +220,9 @@
             <strong class="board-empty-title" id="boardEmptyTitle"></strong>
             <span class="board-empty-hint" id="boardEmptyHint"></span>
           </div>
-          <input class="canvas-attach-input" id="canvasAttachInput" type="file" multiple hidden />
+          <div class="canvas-richtext-toolbar" id="canvasRichtextToolbar" contenteditable="false"
+            aria-label="Ferramentas de formata\u00e7\u00e3o" hidden></div>
+          <input id="canvasAttachInput" type="file" multiple hidden />
           <div class="recording-indicator" id="recordingIndicator" hidden>
             <canvas class="recording-indicator-ai-sphere" id="recordingIndicatorAiSphere" aria-hidden="true"></canvas>
             <span id="recordingIndicatorText"></span>
@@ -296,18 +298,16 @@
           <button class="canvas-ai-fab topbar-ai-chat-btn" id="openAiChatButton" type="button" aria-label="AI Chat"
             title="AI Chat">
             <canvas id="topbarGrokDodecahedron" class="grok-canvas-topbar" aria-hidden="true"></canvas>
-            <span class="ai-chat-thinking-indicator" id="aiChatThinkingIndicator" aria-hidden="true"></span>
+            <span class="ai-chat-thinking-indicator" aria-hidden="true"></span>
           </button>
         </main>
 
-        <aside class="attachments-popup attachments-sidebar" id="attachmentsPopup" aria-label="Anexos" hidden>
+        <aside class="attachments-popup" id="attachmentsPopup" aria-label="Anexos" hidden>
           <div class="attachments-sidebar-head">
             <strong class="attachments-sidebar-title">Anexos</strong>
             <button class="ai-head-icon-btn ai-panel-close" id="closeAttachmentsSidebarBtn" type="button"
               aria-label="Fechar" title="Fechar (Esc)">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close" /></svg>
             </button>
           </div>
           <div class="attachments-list" id="attachmentsList"></div>
@@ -341,15 +341,11 @@
             <div class="ai-panel-head-right">
               <button class="ai-head-icon-btn" id="aiNewChatBtn" type="button" title="New Chat" aria-label="New Chat"
                 hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-plus" /></svg>
               </button>
               <button class="ai-head-icon-btn" id="aiMinimizeFloatingBtn" type="button"
                 aria-label="Minimizar janela flutuante" title="Minimizar" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 17h14" />
-                </svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17h14" /></svg>
               </button>
               <button class="ai-head-icon-btn" id="aiDetachTranslatorBtn" type="button"
                 title="Detach translator on top of all apps (or drag header)" aria-label="Detach translator">
@@ -361,9 +357,7 @@
               </button>
               <button class="ai-head-icon-btn ai-panel-close" id="closeAiTranslatorButton" type="button"
                 aria-label="Close" title="Close (Esc)">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close" /></svg>
               </button>
             </div>
           </div>
@@ -384,10 +378,8 @@
               <div class="ai-dir-dropdown" id="aiDirDropdown">
                 <button class="ai-dir-trigger" id="aiDirDropdownTrigger" type="button" aria-haspopup="listbox"
                   aria-expanded="false" title="Translation language">
-                  <span class="ai-dir-trigger-label" id="aiDirDropdownLabel">PT → EN</span>
-                  <svg class="ai-dir-chevron" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
+                  <span id="aiDirDropdownLabel">PT → EN</span>
+                  <svg class="ai-dir-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down" /></svg>
                 </button>
                 <div class="ai-dir-menu" id="aiDirDropdownMenu" role="listbox" aria-label="Translation direction"
                   hidden>
@@ -424,10 +416,7 @@
                   <span class="ai-input-hint">Enter traduz</span>
                   <button class="ai-translate-run-btn" id="aiTranslateRunBtn" type="button" title="Traduzir (Enter)"
                     aria-label="Traduzir">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M5 12h14" />
-                      <path d="m13 6 6 6-6 6" />
-                    </svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-arrow-right" /></svg>
                   </button>
                 </div>
               </div>
@@ -482,7 +471,7 @@
             </div>
 
             <div class="ai-live-coach-view" id="aiLiveCoachView" hidden>
-              <div class="ai-live-coach-bar" id="aiLiveCoachBar">
+              <div class="ai-live-coach-bar">
                 <div class="ai-live-coach-primary-controls">
                   <button class="ai-live-coach-now-btn" id="aiLiveCoachNowBtn" type="button"
                     title="Analyze latest audio now">
@@ -551,28 +540,21 @@
                   <div class="ai-chat-composer-left">
                     <button class="ai-composer-plus-btn" id="aiChatAttachBtn" type="button"
                       title="Attach image, PDF, audio or file" aria-label="Attach file">
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M12 5v14M5 12h14" />
-                      </svg>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-plus" /></svg>
                     </button>
                     <div class="ai-model-picker-wrap">
                       <button class="ai-model-picker-btn" id="aiChatModelBtn" type="button"
                         title="Escolher modelo de IA" aria-haspopup="listbox" aria-expanded="false">
                         <span class="ai-model-quota-dot quota-available" id="aiChatModelQuotaDot" aria-hidden="true"></span>
                         <span id="aiChatModelLabel">Auto</span>
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="m6 9 6 6 6-6" />
-                        </svg>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down" /></svg>
                       </button>
                       <div class="ai-model-popover" id="aiChatModelPopover" role="listbox" hidden></div>
                     </div>
                   </div>
                   <button class="ai-chat-send" id="aiChatSendBtn" type="submit" title="Send message (Enter)"
                     aria-label="Send message">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M5 12h14" />
-                      <path d="m13 6 6 6-6 6" />
-                    </svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-arrow-right" /></svg>
                   </button>
                 </div>
               </form>
@@ -588,9 +570,7 @@
                   </div>
                   <button class="ai-head-icon-btn" id="aiHistoryModalCloseBtn" type="button" title="Close"
                     aria-label="Close">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close" /></svg>
                   </button>
                 </div>
                 <div class="ai-history-search-wrap">
@@ -677,11 +657,7 @@
           <nav class="settings-nav" role="tablist" aria-label="Settings categories">
             <button class="settings-nav-item active" type="button" role="tab" aria-selected="true"
               data-settings-tab="general">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path
-                  d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-settings-gear" /></svg>
               <span>Geral</span>
             </button>
             <button class="settings-nav-item" type="button" role="tab" aria-selected="false"
@@ -702,14 +678,7 @@
             </button>
             <button class="settings-nav-item" type="button" role="tab" aria-selected="false"
               data-settings-tab="translator">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m5 8 6 6" />
-                <path d="m4 14 6-6 2-3" />
-                <path d="M2 5h12" />
-                <path d="M7 2h1" />
-                <path d="m22 22-5-10-5 10" />
-                <path d="M14 18h6" />
-              </svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-translator" /></svg>
               <span>Tradutor</span>
             </button>
           </nav>
@@ -889,7 +858,7 @@
       <section class="canvas-modal search-modal" role="dialog" aria-modal="true" aria-labelledby="searchModalTitle">
         <header>
           <strong id="searchModalTitle">Search</strong>
-          <button class="modal-icon" id="searchCloseIcon" type="button" aria-label="Close" title="Close">x</button>
+          <button class="modal-icon" id="searchCloseIcon" type="button" aria-label="Close" title="Close">×</button>
         </header>
         <label class="search-field">
           <span>Task or action</span>
@@ -904,7 +873,7 @@
         aria-labelledby="clipboardAttachTitle">
         <header>
           <strong id="clipboardAttachTitle">Attach from clipboard</strong>
-          <button class="modal-icon" id="clipboardAttachClose" type="button" aria-label="Close" title="Close">x</button>
+          <button class="modal-icon" id="clipboardAttachClose" type="button" aria-label="Close" title="Close">×</button>
         </header>
         <div class="clipboard-attach-preview" id="clipboardAttachPreview"></div>
         <div class="clipboard-attach-info">
@@ -928,9 +897,9 @@
       <form class="canvas-modal" id="canvasForm">
         <header>
           <strong id="canvasModalTitle">New canvas</strong>
-          <button class="modal-icon" id="canvasCancelIcon" type="button" aria-label="Close" title="Close">x</button>
+          <button class="modal-icon" id="canvasCancelIcon" type="button" aria-label="Close" title="Close">×</button>
         </header>
-        <label class="modal-owner-field">
+        <label>
           <span id="canvasOwnerLabel">User</span>
           <input id="canvasOwnerInput" type="text" autocomplete="off" />
         </label>
@@ -1012,7 +981,7 @@
           <div class="reminder-section-head">
             <span>Repetição</span>
           </div>
-          <div class="reminder-repeat-pills" id="taskReminderRepeatPills" role="radiogroup" aria-label="Repetição">
+          <div class="reminder-repeat-pills" role="radiogroup" aria-label="Repetição">
             <button class="reminder-pill-btn active" type="button" data-repeat="none">Uma vez</button>
             <button class="reminder-pill-btn" type="button" data-repeat="interval">A cada Xm</button>
             <button class="reminder-pill-btn" type="button" data-repeat="daily">Diário</button>
@@ -1058,33 +1027,25 @@
         <div class="image-fullscreen-zoom-group">
           <button class="image-fullscreen-btn" id="imageFullscreenZoomOut" type="button" aria-label="Diminuir zoom"
             title="Diminuir zoom (-)">
-            <svg class="icon" viewBox="0 0 24 24">
-              <path d="M5 12h14" />
-            </svg>
+            <svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
           </button>
           <span class="image-fullscreen-zoom-badge" id="imageFullscreenZoomBadge">100%</span>
           <button class="image-fullscreen-btn" id="imageFullscreenZoomIn" type="button" aria-label="Aumentar zoom"
             title="Aumentar zoom (+)">
-            <svg class="icon" viewBox="0 0 24 24">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <svg class="icon" viewBox="0 0 24 24"><use href="#icon-plus" /></svg>
           </button>
           <button class="image-fullscreen-btn" id="imageFullscreenZoomReset" type="button" aria-label="Ajustar à tela"
             title="Ajustar à tela (1:1)">
-            <svg class="icon" viewBox="0 0 24 24">
-              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-            </svg>
+            <svg class="icon" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
           </button>
         </div>
         <button class="image-fullscreen-close" id="imageFullscreenClose" type="button" aria-label="Fechar"
           title="Fechar (Esc)">
-          <svg class="icon" viewBox="0 0 24 24">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
+          <svg class="icon" viewBox="0 0 24 24"><use href="#icon-close" /></svg>
         </button>
       </div>
       <div class="image-fullscreen-canvas" id="imageFullscreenCanvas">
-        <img class="image-fullscreen-img" id="imageFullscreenImg" src="" alt="Tela cheia" draggable="false" />
+        <img class="image-fullscreen-img" id="imageFullscreenImg" alt="Tela cheia" draggable="false" />
       </div>
     </div>
   </div>

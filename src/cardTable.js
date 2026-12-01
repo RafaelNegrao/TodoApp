@@ -1,10 +1,7 @@
-// Motor de tabelas estilo Excel para cards do TODOCompanion.
-// Funcoes puras (sem dependencia de DOM) para serializacao, formulas (=SUM, =AVG,
-// =MIN, =MAX, =COUNT, aritmetica de celulas), colagem TSV do Excel e manipulacao
-// de linhas/colunas.
+import { clamp, escapeAttr, normalizeText } from "./utils/common.js";
 
-export const CARD_TABLE_TOKEN_PREFIX = "[[table:";
-export const CARD_TABLE_TOKEN_SUFFIX = "]]";
+const CARD_TABLE_TOKEN_PREFIX = "[[table:";
+const CARD_TABLE_TOKEN_SUFFIX = "]]";
 
 function toBase64Url(str) {
   if (typeof Buffer !== "undefined") {
@@ -35,7 +32,7 @@ function fromBase64Url(encoded) {
   return new TextDecoder().decode(bytes);
 }
 
-export function normalizeTableData(data) {
+function normalizeTableData(data) {
   const hasCheckboxes = Boolean(data?.hasCheckboxes);
   const rawRows = Array.isArray(data?.rows) ? data.rows : [];
   if (!rawRows.length) {
@@ -56,24 +53,19 @@ export function normalizeTableData(data) {
 }
 
 export function createDefaultTableData(rowCount = 3, colCount = 3) {
-  const safeRows = Math.max(1, Math.min(50, Math.floor(rowCount)));
-  const safeCols = Math.max(1, Math.min(26, Math.floor(colCount)));
-  const rows = [];
-  for (let r = 0; r < safeRows; r++) {
-    rows.push(new Array(safeCols).fill(""));
-  }
-  return { rows };
+  const safeRows = clamp(Math.floor(rowCount), 1, 50);
+  const safeCols = clamp(Math.floor(colCount), 1, 26);
+  return { rows: Array.from({ length: safeRows }, () => new Array(safeCols).fill("")) };
 }
 
 export function createTodoTableData(rowCount = 3, colCount = 3) {
-  const safeRows = Math.max(1, Math.min(50, Math.floor(rowCount)));
-  const safeCols = Math.max(2, Math.min(26, Math.floor(colCount)));
-  const rows = [];
-  for (let r = 0; r < safeRows; r++) {
+  const safeRows = clamp(Math.floor(rowCount), 1, 50);
+  const safeCols = clamp(Math.floor(colCount), 2, 26);
+  const rows = Array.from({ length: safeRows }, () => {
     const row = new Array(safeCols).fill("");
     row[0] = "[ ]";
-    rows.push(row);
-  }
+    return row;
+  });
   return { rows, hasCheckboxes: true };
 }
 
@@ -259,11 +251,7 @@ function toStr(val) {
 }
 
 function normalizeFuncName(name) {
-  return String(name || "")
-    .trim()
-    .toUpperCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
+  return normalizeText(name).trim().toUpperCase();
 }
 
 function matchesCriteria(value, criteria) {
@@ -745,27 +733,17 @@ class ExcelFormulaEngine {
         return Math.abs(toNumber(scalar(0)));
 
       case "ROUND":
-      case "ARRED": {
-        const n = toNumber(scalar(0));
-        const d = args.length > 1 ? Math.trunc(toNumber(scalar(1))) : 0;
-        const f = Math.pow(10, d);
-        return Math.round(n * f) / f;
-      }
-
+      case "ARRED":
       case "ROUNDUP":
-      case "ARREDONDAR.PARA.CIMA": {
-        const n = toNumber(scalar(0));
-        const d = args.length > 1 ? Math.trunc(toNumber(scalar(1))) : 0;
-        const f = Math.pow(10, d);
-        return (n >= 0 ? Math.ceil(n * f) : Math.floor(n * f)) / f;
-      }
-
+      case "ARREDONDAR.PARA.CIMA":
       case "ROUNDDOWN":
       case "ARREDONDAR.PARA.BAIXO": {
         const n = toNumber(scalar(0));
         const d = args.length > 1 ? Math.trunc(toNumber(scalar(1))) : 0;
         const f = Math.pow(10, d);
-        return Math.trunc(n * f) / f;
+        if (fn === "ROUND" || fn === "ARRED") return Math.round(n * f) / f;
+        if (fn === "ROUNDDOWN" || fn === "ARREDONDAR.PARA.BAIXO") return Math.trunc(n * f) / f;
+        return (n >= 0 ? Math.ceil(n * f) : Math.floor(n * f)) / f;
       }
 
       case "INT":
@@ -809,36 +787,24 @@ class ExcelFormulaEngine {
       }
 
       case "SUMIF":
-      case "SOMASE": {
-        const checkVals = this.flattenAllArgs([args[0]]);
-        const crit = scalar(1);
-        const sumVals = args.length >= 3 ? this.flattenAllArgs([args[2]]) : checkVals;
-        let total = 0;
-        for (let idx = 0; idx < checkVals.length; idx++) {
-          if (matchesCriteria(checkVals[idx], crit)) {
-            const n = parseNumericValue(sumVals[idx]);
-            if (n !== null) total += n;
-          }
-        }
-        return total;
-      }
-
+      case "SOMASE":
       case "AVERAGEIF":
       case "MEDIASE": {
         const checkVals = this.flattenAllArgs([args[0]]);
         const crit = scalar(1);
-        const avgVals = args.length >= 3 ? this.flattenAllArgs([args[2]]) : checkVals;
+        const targetVals = args.length >= 3 ? this.flattenAllArgs([args[2]]) : checkVals;
         let total = 0;
         let count = 0;
         for (let idx = 0; idx < checkVals.length; idx++) {
           if (matchesCriteria(checkVals[idx], crit)) {
-            const n = parseNumericValue(avgVals[idx]);
+            const n = parseNumericValue(targetVals[idx]);
             if (n !== null) {
               total += n;
               count++;
             }
           }
         }
+        if (fn === "SUMIF" || fn === "SOMASE") return total;
         return count ? total / count : 0;
       }
 
@@ -902,17 +868,15 @@ class ExcelFormulaEngine {
       }
 
       case "TODAY":
-      case "HOJE": {
-        const now = new Date();
-        const pad = n => String(n).padStart(2, "0");
-        return `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
-      }
-
+      case "HOJE":
       case "NOW":
       case "AGORA": {
         const now = new Date();
         const pad = n => String(n).padStart(2, "0");
-        return `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        const dateStr = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+        return fn === "TODAY" || fn === "HOJE"
+          ? dateStr
+          : `${dateStr} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
       }
 
       default:
@@ -945,14 +909,6 @@ export function evaluateCellFormula(rawValue, rows, rowIdx = -1, colIdx = -1) {
   }
 }
 
-function escapeHtmlBasic(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 const TABLE_CHECK_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`;
 
 export function renderCardTableHtml(data) {
@@ -972,7 +928,7 @@ export function renderCardTableHtml(data) {
           const displayVal = isFormula ? evaluateCellFormula(rawVal, norm.rows, rIdx, cIdx) : rawVal;
           const cellRef = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
           const formulaClass = isFormula ? " is-formula" : "";
-          return `<td class="card-excel-cell${formulaClass}" contenteditable="true" data-row="${rIdx}" data-col="${cIdx}" data-raw="${escapeHtmlBasic(rawVal)}" title="${cellRef}${isFormula ? ` (${escapeHtmlBasic(rawVal)})` : ""}">${escapeHtmlBasic(displayVal)}</td>`;
+          return `<td class="card-excel-cell${formulaClass}" contenteditable="true" data-row="${rIdx}" data-col="${cIdx}" data-raw="${escapeAttr(rawVal)}" title="${cellRef}${isFormula ? ` (${escapeAttr(rawVal)})` : ""}">${escapeAttr(displayVal)}</td>`;
         })
         .join("");
       return `<tr${rowChecked ? ` class="is-checked-row"` : ""}>${cellsHtml}</tr>`;

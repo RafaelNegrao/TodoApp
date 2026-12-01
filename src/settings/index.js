@@ -1,4 +1,5 @@
-import { PersistenceService } from "../intelligence/persistenceService.js";
+import { invoke, clamp } from "../utils/common.js";
+import { appPersistence } from "../intelligence/persistenceService.js";
 import { AlarmSoundPlayer, ALARM_SOUND_KEY, getSelectedAlarmSound } from "../intelligence/reminderService.js";
 import {
   AI_ICON_STYLE_KEY,
@@ -10,230 +11,78 @@ import {
   getSelectedAiIconColor
 } from "../grokDodecahedronLoader.js";
 
-const invoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke || null;
-const settingsPersistence = new PersistenceService(invoke);
-const settingsSoundPreview = new AlarmSoundPlayer();
+export const SETTINGS_KEYS = Object.freeze({
+  LINK_STYLE: "todocompanion.settings.linkStyle",
+  LINK_ARROWS: "todocompanion.settings.linkArrows",
+  THEME: "todocompanion.settings.theme",
+  CARD_FONT_SIZE: "todocompanion.settings.cardFontSize",
+  TRANSLATOR_MODE: "todocompanion.settings.translatorMode",
+  OPERATOR_PROFILE: "todocompanion.settings.aiOperatorProfile",
+  SCREEN_SHARE_PROTECTION: "todocompanion.settings.hideFromScreenShare",
+  TASKS_STATUS_FILTER: "todocompanion.settings.tasksStatusFilter",
+  LIVE_COACH_MODE: "todocompanion.settings.liveCoachMode",
+  LIVE_COACH_OUTPUT_MODE: "todocompanion.settings.liveCoachOutputMode"
+});
 
-function writeSetting(key, value) {
-  settingsPersistence.saveSetting(key, String(value));
-}
-
-const openButton = document.querySelector("#openSettingsButton");
-const closeButton = document.querySelector("#closeAppButton");
-const modal = document.querySelector("#settingsModal");
-const closeIcon = document.querySelector("#settingsCloseIcon");
-const doneButton = document.querySelector("#settingsDoneButton");
-const versionEl = document.querySelector("#settingsVersionValue");
-const autostartInput = document.querySelector("#settingsAutostartInput");
-const screenShareProtectionInput = document.querySelector("#settingsScreenShareProtectionInput");
-const linkStyleInput = document.querySelector("#settingsLinkStyleInput");
-const linkArrowsInput = document.querySelector("#settingsLinkArrowsInput");
-const themeInput = document.querySelector("#settingsThemeInput");
-const cardFontSizeInput = document.querySelector("#settingsCardFontSizeInput");
-const cardFontSizeValue = document.querySelector("#settingsCardFontSizeValue");
-const lineageHoverInput = document.querySelector("#settingsLineageHoverInput");
-const translatorAutoInput = document.querySelector("#settingsTranslatorAutoInput");
-const operatorProfileInput = document.querySelector("#settingsOperatorProfileInput");
-const operatorProfileCount = document.querySelector("#settingsOperatorProfileCount");
-const checkUpdateButton = document.querySelector("#settingsCheckUpdateButton");
-const updateStatusEl = document.querySelector("#settingsUpdateStatus");
-const alarmSoundInput = document.querySelector("#settingsAlarmSoundInput");
-const alarmSoundTestBtn = document.querySelector("#settingsAlarmSoundTestBtn");
-const aiIconStyleInput = document.querySelector("#settingsAiIconStyleInput");
-const aiIconColorRow = document.querySelector("#settingsAiIconColorRow");
-const aiIconColorPicker = document.querySelector("#settingsAiIconColorPicker");
-
-const LINK_STYLE_KEY = "todocompanion.settings.linkStyle";
-const LINK_ARROWS_KEY = "todocompanion.settings.linkArrows";
-const LINEAGE_HOVER_KEY = "todocompanion.settings.lineageHover";
-const THEME_KEY = "todocompanion.settings.theme";
-const CARD_FONT_SIZE_KEY = "todocompanion.settings.cardFontSize";
-const TRANSLATOR_MODE_KEY = "todocompanion.settings.translatorMode";
-const OPERATOR_PROFILE_KEY = "todocompanion.settings.aiOperatorProfile";
-const SCREEN_SHARE_PROTECTION_KEY = "todocompanion.settings.hideFromScreenShare";
 const OPERATOR_PROFILE_MAX_LEN = 100;
 const THEMES = ["claude-dark", "light-claude", "dracula"];
 const DEFAULT_THEME = "claude-dark";
-const MIN_CARD_FONT_SIZE = 1;
-const MAX_CARD_FONT_SIZE = 99;
+const MIN_CARD_FONT_SIZE = 10;
+const MAX_CARD_FONT_SIZE = 36;
 const DEFAULT_CARD_FONT_SIZE = 14;
 
-function currentTheme() {
-  const stored = localStorage.getItem(THEME_KEY);
-  return THEMES.includes(stored) ? stored : DEFAULT_THEME;
-}
+export const sharedAlarmSoundPlayer = new AlarmSoundPlayer();
 
-function applyTheme(theme) {
-  if (theme === DEFAULT_THEME) {
-    delete document.documentElement.dataset.theme;
-  } else {
-    document.documentElement.dataset.theme = theme;
+const $ = sel => (typeof document !== "undefined" ? document.querySelector(sel) : null);
+
+function readLocal(key) {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+  } catch (_) {
+    return null;
   }
 }
 
-function persistTheme(event) {
-  const theme = THEMES.includes(event.target.value) ? event.target.value : DEFAULT_THEME;
-  writeSetting(THEME_KEY, theme);
-  applyTheme(theme);
+function writeSetting(key, value) {
+  appPersistence.saveSetting(key, String(value));
+}
+
+export function currentTheme() {
+  const stored = readLocal(SETTINGS_KEYS.THEME);
+  return THEMES.includes(stored) ? stored : DEFAULT_THEME;
+}
+
+export function applyTheme(theme) {
+  if (typeof document === "undefined") return;
+  if (theme === DEFAULT_THEME) delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
 }
 
 function parseCardFontSize(val) {
   const num = parseInt(val, 10);
-  if (isNaN(num)) return DEFAULT_CARD_FONT_SIZE;
-  return Math.min(MAX_CARD_FONT_SIZE, Math.max(MIN_CARD_FONT_SIZE, num));
+  return Number.isNaN(num) ? DEFAULT_CARD_FONT_SIZE : clamp(num, MIN_CARD_FONT_SIZE, MAX_CARD_FONT_SIZE);
 }
 
-function currentCardFontSize() {
-  const stored = localStorage.getItem(CARD_FONT_SIZE_KEY);
+export function currentCardFontSize() {
+  const stored = readLocal(SETTINGS_KEYS.CARD_FONT_SIZE);
   return stored !== null ? parseCardFontSize(stored) : DEFAULT_CARD_FONT_SIZE;
 }
 
-function applyCardFontSize(fontSize) {
-  const size = parseCardFontSize(fontSize);
-  document.documentElement.style.setProperty("--card-font-size", `${size}px`);
-  if (cardFontSizeValue) {
-    cardFontSizeValue.textContent = `${size}px`;
-  }
-}
-
-function persistCardFontSize(event) {
-  const rawValue = event.target.value;
-  if (!rawValue && event.type === "input") return;
-  const size = parseCardFontSize(rawValue);
-  if (event.type === "change") {
-    event.target.value = size;
-  }
-  writeSetting(CARD_FONT_SIZE_KEY, String(size));
-  applyCardFontSize(size);
-  window.dispatchEvent(new CustomEvent("app:card-font-size-changed", { detail: { fontSize: size } }));
-}
-
-let autostartBusy = false;
-
-function open() {
-  if (!modal) return;
-  modal.hidden = false;
-  loadSettings().catch((err) => console.warn("[settings] load failed", err));
-}
-
-function close() {
-  if (!modal) return;
-  modal.hidden = true;
-}
-
-async function loadSettings() {
-  if (versionEl) versionEl.textContent = "—";
-  if (autostartInput) {
-    autostartInput.checked = false;
-    autostartInput.disabled = true;
-  }
-  if (linkStyleInput) {
-    linkStyleInput.checked = localStorage.getItem(LINK_STYLE_KEY) !== "bezier";
-  }
-  if (linkArrowsInput) {
-    linkArrowsInput.checked = localStorage.getItem(LINK_ARROWS_KEY) !== "false";
-  }
-  if (lineageHoverInput) {
-    lineageHoverInput.checked = localStorage.getItem(LINEAGE_HOVER_KEY) !== "false";
-  }
-  if (themeInput) {
-    themeInput.value = currentTheme();
-  }
-  if (cardFontSizeInput) {
-    const size = currentCardFontSize();
-    cardFontSizeInput.value = String(size);
-    if (cardFontSizeValue) {
-      cardFontSizeValue.textContent = `${size}px`;
+export function getAppSettingsSnapshot() {
+  return {
+    operatorProfile: readLocal(SETTINGS_KEYS.OPERATOR_PROFILE) || "",
+    settings: {
+      theme: currentTheme(),
+      cardFontSize: currentCardFontSize(),
+      linkStyle: readLocal(SETTINGS_KEYS.LINK_STYLE) || "orthogonal",
+      linkArrows: readLocal(SETTINGS_KEYS.LINK_ARROWS) !== "false",
+      translatorMode: readLocal(SETTINGS_KEYS.TRANSLATOR_MODE) || "manual"
     }
-  }
-  if (translatorAutoInput) {
-    translatorAutoInput.checked = localStorage.getItem(TRANSLATOR_MODE_KEY) === "auto";
-  }
-  if (operatorProfileInput) {
-    const savedProfile = (localStorage.getItem(OPERATOR_PROFILE_KEY) || "").slice(0, OPERATOR_PROFILE_MAX_LEN);
-    operatorProfileInput.value = savedProfile;
-    syncOperatorProfileCount(savedProfile.length);
-  }
-  if (screenShareProtectionInput) {
-    screenShareProtectionInput.checked = currentScreenShareProtection();
-  }
-  if (alarmSoundInput) {
-    alarmSoundInput.value = getSelectedAlarmSound();
-  }
-  syncAiIconSettingsUi();
-
-  if (!invoke) return;
-
-  try {
-    const version = await invoke("get_app_version");
-    if (versionEl) versionEl.textContent = version || "—";
-  } catch (err) {
-    console.warn("[settings] get_app_version failed", err);
-  }
-
-  try {
-    const enabled = Boolean(await invoke("get_autostart_enabled"));
-    if (autostartInput) {
-      autostartInput.checked = enabled;
-      autostartInput.disabled = false;
-    }
-  } catch (err) {
-    console.warn("[settings] get_autostart_enabled failed", err);
-    if (autostartInput) {
-      autostartInput.checked = false;
-      autostartInput.disabled = true;
-    }
-  }
-}
-
-async function persistAutostart(event) {
-  if (!invoke || autostartBusy) return;
-  const checkbox = event.target;
-  const desired = checkbox.checked;
-  autostartBusy = true;
-  checkbox.disabled = true;
-  try {
-    await invoke("set_autostart_enabled", { enabled: desired });
-  } catch (err) {
-    console.warn("[settings] set_autostart_enabled failed", err);
-    checkbox.checked = !desired;
-  } finally {
-    autostartBusy = false;
-    checkbox.disabled = false;
-  }
-}
-
-function persistLinkStyle(event) {
-  writeSetting(LINK_STYLE_KEY, event.target.checked ? "orthogonal" : "bezier");
-  window.dispatchEvent(new CustomEvent("app:link-style-changed"));
-}
-
-function persistLinkArrows(event) {
-  writeSetting(LINK_ARROWS_KEY, event.target.checked ? "true" : "false");
-  window.dispatchEvent(new CustomEvent("app:link-style-changed"));
-}
-
-function persistLineageHover(event) {
-  writeSetting(LINEAGE_HOVER_KEY, event.target.checked ? "true" : "false");
-}
-
-function syncOperatorProfileCount(len) {
-  if (operatorProfileCount) {
-    operatorProfileCount.textContent = `${Math.min(OPERATOR_PROFILE_MAX_LEN, Math.max(0, len))}/${OPERATOR_PROFILE_MAX_LEN}`;
-  }
-}
-
-function persistOperatorProfile(event) {
-  const raw = String(event.target.value || "").slice(0, OPERATOR_PROFILE_MAX_LEN);
-  if (event.target.value !== raw) {
-    event.target.value = raw;
-  }
-  writeSetting(OPERATOR_PROFILE_KEY, raw.trim());
-  syncOperatorProfileCount(raw.length);
+  };
 }
 
 function currentScreenShareProtection() {
-  return localStorage.getItem(SCREEN_SHARE_PROTECTION_KEY) === "true";
+  return readLocal(SETTINGS_KEYS.SCREEN_SHARE_PROTECTION) === "true";
 }
 
 async function applyScreenShareProtection(enabled) {
@@ -245,187 +94,319 @@ async function applyScreenShareProtection(enabled) {
   }
 }
 
-async function persistScreenShareProtection(event) {
-  const checkbox = event.target;
-  const desired = Boolean(checkbox.checked);
-  checkbox.disabled = true;
-  try {
-    if (invoke) {
-      await invoke("set_screen_share_protection", { enabled: desired });
+export function applySettingsUpdates(updates = {}) {
+  if (updates.theme && THEMES.includes(updates.theme)) {
+    writeSetting(SETTINGS_KEYS.THEME, updates.theme);
+    applyTheme(updates.theme);
+  }
+  if (updates.cardFontSize) {
+    const sz = parseCardFontSize(updates.cardFontSize);
+    writeSetting(SETTINGS_KEYS.CARD_FONT_SIZE, sz);
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty("--card-font-size", `${sz}px`);
+      const valEl = $("#settingsCardFontSizeValue");
+      if (valEl) valEl.textContent = `${sz}px`;
     }
-    writeSetting(SCREEN_SHARE_PROTECTION_KEY, desired ? "true" : "false");
-  } catch (err) {
-    console.warn("[settings] set_screen_share_protection failed", err);
-    checkbox.checked = !desired;
-  } finally {
-    checkbox.disabled = false;
-  }
-}
-
-function persistTranslatorMode(event) {
-  writeSetting(TRANSLATOR_MODE_KEY, event.target.checked ? "auto" : "manual");
-  window.dispatchEvent(new CustomEvent("app:translator-mode-changed"));
-}
-
-function persistAlarmSound(event) {
-  const val = String(event.target.value || "classic");
-  writeSetting(ALARM_SOUND_KEY, val);
-  settingsSoundPreview.playChime(true, val);
-}
-
-function syncAiIconSettingsUi() {
-  const style = getSelectedAiIconStyle();
-  const color = getSelectedAiIconColor();
-  if (aiIconStyleInput) {
-    aiIconStyleInput.value = style;
-  }
-  if (aiIconColorRow) {
-    aiIconColorRow.hidden = style !== "flat-eyes";
-  }
-  if (aiIconColorPicker) {
-    aiIconColorPicker.querySelectorAll(".settings-icon-color-btn").forEach((btn) => {
-      const isSelected = String(btn.dataset.iconColor || "").toLowerCase() === color.toLowerCase();
-      btn.classList.toggle("active", isSelected);
-      btn.setAttribute("aria-checked", String(isSelected));
-    });
-  }
-}
-
-function persistAiIconStyle(event) {
-  const style = AI_ICON_STYLES.includes(event.target.value)
-    ? event.target.value
-    : DEFAULT_AI_ICON_STYLE;
-  writeSetting(AI_ICON_STYLE_KEY, style);
-  syncAiIconSettingsUi();
-  window.dispatchEvent(new CustomEvent("app:ai-icon-style-changed", { detail: { style } }));
-}
-
-function persistAiIconColor(colorHex) {
-  const clean = /^#[0-9a-f]{6}$/i.test(String(colorHex || ""))
-    ? String(colorHex)
-    : DEFAULT_AI_ICON_COLOR;
-  writeSetting(AI_ICON_COLOR_KEY, clean);
-  syncAiIconSettingsUi();
-  window.dispatchEvent(new CustomEvent("app:ai-icon-style-changed", { detail: { color: clean } }));
-}
-
-function selectSettingsTab(tabName) {
-  if (!modal) return;
-  modal.querySelectorAll("[data-settings-tab]").forEach((btn) => {
-    const isActive = btn.dataset.settingsTab === tabName;
-    btn.classList.toggle("active", isActive);
-    btn.setAttribute("aria-selected", String(isActive));
-  });
-  modal.querySelectorAll("[data-settings-pane]").forEach((pane) => {
-    const isActive = pane.dataset.settingsPane === tabName;
-    pane.hidden = !isActive;
-    pane.classList.toggle("active", isActive);
-  });
-}
-
-function setUpdateStatus(text, tone = "", detail = "") {
-  if (!updateStatusEl) return;
-  updateStatusEl.textContent = text;
-  updateStatusEl.title = detail || "";
-  updateStatusEl.classList.remove("status-ok", "status-error");
-  if (tone) updateStatusEl.classList.add(tone);
-}
-
-async function handleManualUpdateCheck() {
-  if (!checkUpdateButton || checkUpdateButton.disabled) return;
-  checkUpdateButton.disabled = true;
-  checkUpdateButton.textContent = "Verificando...";
-  setUpdateStatus("Consultando o GitHub...");
-
-  try {
-    const { runUpdaterFlow } = await import("../updater/index.js");
-    const result = await runUpdaterFlow({ manual: true, onBeforeModal: close });
-    if (result?.status === "up-to-date") {
-      setUpdateStatus("Você já está na versão mais recente ✓", "status-ok");
-    } else if (result?.status === "declined") {
-      setUpdateStatus(`Nova versão v${result.version} disponível`, "status-ok");
-    } else if (result?.status === "unavailable") {
-      setUpdateStatus("Verificação disponível apenas no app instalado");
-    } else if (result?.status === "error") {
-      setUpdateStatus("Não foi possível verificar agora", "status-error", result.error || "");
-    } else {
-      setUpdateStatus("Verifica automaticamente ao abrir o app");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("app:card-font-size-changed", { detail: { fontSize: sz } }));
     }
-  } catch (err) {
-    console.warn("[settings] manual update check failed", err);
-    setUpdateStatus("Não foi possível verificar agora", "status-error", String(err?.message || err));
-  } finally {
-    checkUpdateButton.disabled = false;
-    checkUpdateButton.textContent = "Verificar agora";
   }
-}
-
-function hideApp() {
-  if (invoke) {
-    invoke("hide_window").catch(err => console.warn("[settings] hide_window failed", err));
+  if (updates.linkStyle === "orthogonal" || updates.linkStyle === "bezier") {
+    writeSetting(SETTINGS_KEYS.LINK_STYLE, updates.linkStyle);
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("app:link-style-changed"));
+  }
+  if (typeof updates.linkArrows === "boolean") {
+    writeSetting(SETTINGS_KEYS.LINK_ARROWS, updates.linkArrows);
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("app:link-style-changed"));
+  }
+  if (updates.translatorMode === "auto" || updates.translatorMode === "manual") {
+    writeSetting(SETTINGS_KEYS.TRANSLATOR_MODE, updates.translatorMode);
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("app:translator-mode-changed"));
+  }
+  if (updates.aiIconStyle && AI_ICON_STYLES.includes(updates.aiIconStyle)) {
+    writeSetting(AI_ICON_STYLE_KEY, updates.aiIconStyle);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("app:ai-icon-style-changed", { detail: { style: updates.aiIconStyle } }));
+    }
+  }
+  if (updates.aiIconColor && /^#[0-9a-f]{6}$/i.test(String(updates.aiIconColor))) {
+    const color = String(updates.aiIconColor);
+    writeSetting(AI_ICON_COLOR_KEY, color);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("app:ai-icon-style-changed", { detail: { color } }));
+    }
+  }
+  if (updates.alarmSound) {
+    writeSetting(ALARM_SOUND_KEY, String(updates.alarmSound));
+  }
+  if (typeof updates.screenShareProtection === "boolean") {
+    writeSetting(SETTINGS_KEYS.SCREEN_SHARE_PROTECTION, updates.screenShareProtection);
+    applyScreenShareProtection(updates.screenShareProtection);
   }
 }
 
 export function initSettings() {
+  const modal = $("#settingsModal");
   if (!modal) return;
+
+  const openButton = $("#openSettingsButton");
+  const closeIcon = $("#settingsCloseIcon");
+  const versionEl = $("#settingsVersionValue");
+  const autostartInput = $("#settingsAutostartInput");
+  const screenShareProtectionInput = $("#settingsScreenShareProtectionInput");
+  const linkStyleInput = $("#settingsLinkStyleInput");
+  const linkArrowsInput = $("#settingsLinkArrowsInput");
+  const themeInput = $("#settingsThemeInput");
+  const cardFontSizeInput = $("#settingsCardFontSizeInput");
+  const cardFontSizeValue = $("#settingsCardFontSizeValue");
+  const translatorAutoInput = $("#settingsTranslatorAutoInput");
+  const operatorProfileInput = $("#settingsOperatorProfileInput");
+  const operatorProfileCount = $("#settingsOperatorProfileCount");
+  const checkUpdateButton = $("#settingsCheckUpdateButton");
+  const updateStatusEl = $("#settingsUpdateStatus");
+  const alarmSoundInput = $("#settingsAlarmSoundInput");
+  const alarmSoundTestBtn = $("#settingsAlarmSoundTestBtn");
+  const aiIconStyleInput = $("#settingsAiIconStyleInput");
+  const aiIconColorRow = $("#settingsAiIconColorRow");
+  const aiIconColorPicker = $("#settingsAiIconColorPicker");
+
+  let autostartBusy = false;
+
+  const applyCardFontSizeUi = fontSize => {
+    const size = parseCardFontSize(fontSize);
+    document.documentElement.style.setProperty("--card-font-size", `${size}px`);
+    if (cardFontSizeValue) cardFontSizeValue.textContent = `${size}px`;
+  };
+
+  const syncOperatorProfileCount = len => {
+    if (operatorProfileCount) {
+      operatorProfileCount.textContent = `${clamp(len, 0, OPERATOR_PROFILE_MAX_LEN)}/${OPERATOR_PROFILE_MAX_LEN}`;
+    }
+  };
+
+  const syncAiIconSettingsUi = () => {
+    const style = getSelectedAiIconStyle();
+    const color = getSelectedAiIconColor();
+    if (aiIconStyleInput) aiIconStyleInput.value = style;
+    if (aiIconColorRow) aiIconColorRow.hidden = style !== "flat-eyes";
+    aiIconColorPicker?.querySelectorAll(".settings-icon-color-btn").forEach(btn => {
+      const isSelected = String(btn.dataset.iconColor || "").toLowerCase() === color.toLowerCase();
+      btn.classList.toggle("active", isSelected);
+      btn.setAttribute("aria-checked", String(isSelected));
+    });
+  };
+
+  const close = () => {
+    modal.hidden = true;
+  };
+
+  const loadSettings = async () => {
+    if (versionEl) versionEl.textContent = "—";
+    if (autostartInput) {
+      autostartInput.checked = false;
+      autostartInput.disabled = true;
+    }
+    if (linkStyleInput) linkStyleInput.checked = readLocal(SETTINGS_KEYS.LINK_STYLE) !== "bezier";
+    if (linkArrowsInput) linkArrowsInput.checked = readLocal(SETTINGS_KEYS.LINK_ARROWS) !== "false";
+    if (themeInput) themeInput.value = currentTheme();
+    if (cardFontSizeInput) {
+      const size = currentCardFontSize();
+      cardFontSizeInput.value = String(size);
+      if (cardFontSizeValue) cardFontSizeValue.textContent = `${size}px`;
+    }
+    if (translatorAutoInput) translatorAutoInput.checked = readLocal(SETTINGS_KEYS.TRANSLATOR_MODE) === "auto";
+    if (operatorProfileInput) {
+      const saved = (readLocal(SETTINGS_KEYS.OPERATOR_PROFILE) || "").slice(0, OPERATOR_PROFILE_MAX_LEN);
+      operatorProfileInput.value = saved;
+      syncOperatorProfileCount(saved.length);
+    }
+    if (screenShareProtectionInput) screenShareProtectionInput.checked = currentScreenShareProtection();
+    if (alarmSoundInput) alarmSoundInput.value = getSelectedAlarmSound();
+    syncAiIconSettingsUi();
+
+    if (!invoke) return;
+
+    try {
+      const version = await invoke("get_app_version");
+      if (versionEl) versionEl.textContent = version || "—";
+    } catch (err) {
+      console.warn("[settings] get_app_version failed", err);
+    }
+
+    try {
+      const enabled = Boolean(await invoke("get_autostart_enabled"));
+      if (autostartInput) {
+        autostartInput.checked = enabled;
+        autostartInput.disabled = false;
+      }
+    } catch (err) {
+      console.warn("[settings] get_autostart_enabled failed", err);
+    }
+  };
+
+  const open = () => {
+    modal.hidden = false;
+    loadSettings().catch(err => console.warn("[settings] load failed", err));
+  };
+
+  const setUpdateStatus = (text, tone = "", detail = "") => {
+    if (!updateStatusEl) return;
+    updateStatusEl.textContent = text;
+    updateStatusEl.title = detail || "";
+    updateStatusEl.classList.remove("status-ok", "status-error");
+    if (tone) updateStatusEl.classList.add(tone);
+  };
 
   openButton?.addEventListener("click", open);
   closeIcon?.addEventListener("click", close);
-  doneButton?.addEventListener("click", close);
-  modal.addEventListener("pointerdown", (event) => {
-    if (event.target === modal) close();
+  modal.addEventListener("pointerdown", e => {
+    if (e.target === modal) close();
   });
-  autostartInput?.addEventListener("change", persistAutostart);
-  screenShareProtectionInput?.addEventListener("change", persistScreenShareProtection);
-  linkStyleInput?.addEventListener("change", persistLinkStyle);
-  linkArrowsInput?.addEventListener("change", persistLinkArrows);
-  themeInput?.addEventListener("change", persistTheme);
-  lineageHoverInput?.addEventListener("change", persistLineageHover);
-  cardFontSizeInput?.addEventListener("change", persistCardFontSize);
-  cardFontSizeInput?.addEventListener("input", persistCardFontSize);
-  translatorAutoInput?.addEventListener("change", persistTranslatorMode);
+
+  autostartInput?.addEventListener("change", async e => {
+    if (!invoke || autostartBusy) return;
+    const checkbox = e.target;
+    const desired = checkbox.checked;
+    autostartBusy = true;
+    checkbox.disabled = true;
+    try {
+      await invoke("set_autostart_enabled", { enabled: desired });
+    } catch (err) {
+      console.warn("[settings] set_autostart_enabled failed", err);
+      checkbox.checked = !desired;
+    } finally {
+      autostartBusy = false;
+      checkbox.disabled = false;
+    }
+  });
+
+  screenShareProtectionInput?.addEventListener("change", async e => {
+    const checkbox = e.target;
+    const desired = Boolean(checkbox.checked);
+    checkbox.disabled = true;
+    try {
+      if (invoke) await invoke("set_screen_share_protection", { enabled: desired });
+      writeSetting(SETTINGS_KEYS.SCREEN_SHARE_PROTECTION, desired);
+    } catch (err) {
+      console.warn("[settings] set_screen_share_protection failed", err);
+      checkbox.checked = !desired;
+    } finally {
+      checkbox.disabled = false;
+    }
+  });
+
+  linkStyleInput?.addEventListener("change", e =>
+    applySettingsUpdates({ linkStyle: e.target.checked ? "orthogonal" : "bezier" })
+  );
+  linkArrowsInput?.addEventListener("change", e =>
+    applySettingsUpdates({ linkArrows: e.target.checked })
+  );
+  themeInput?.addEventListener("change", e =>
+    applySettingsUpdates({ theme: THEMES.includes(e.target.value) ? e.target.value : DEFAULT_THEME })
+  );
+
+  const onFontSizeEvent = e => {
+    const rawValue = e.target.value;
+    if (!rawValue && e.type === "input") return;
+    const size = parseCardFontSize(rawValue);
+    if (e.type === "change") e.target.value = size;
+    applySettingsUpdates({ cardFontSize: size });
+  };
+  cardFontSizeInput?.addEventListener("change", onFontSizeEvent);
+  cardFontSizeInput?.addEventListener("input", onFontSizeEvent);
+
+  translatorAutoInput?.addEventListener("change", e =>
+    applySettingsUpdates({ translatorMode: e.target.checked ? "auto" : "manual" })
+  );
+
+  const persistOperatorProfile = e => {
+    const raw = String(e.target.value || "").slice(0, OPERATOR_PROFILE_MAX_LEN);
+    if (e.target.value !== raw) e.target.value = raw;
+    writeSetting(SETTINGS_KEYS.OPERATOR_PROFILE, raw.trim());
+    syncOperatorProfileCount(raw.length);
+  };
   operatorProfileInput?.addEventListener("input", persistOperatorProfile);
   operatorProfileInput?.addEventListener("change", persistOperatorProfile);
-  alarmSoundInput?.addEventListener("change", persistAlarmSound);
+
+  alarmSoundInput?.addEventListener("change", e => {
+    const val = String(e.target.value || "classic");
+    writeSetting(ALARM_SOUND_KEY, val);
+    sharedAlarmSoundPlayer.playChime(true, val);
+  });
   alarmSoundTestBtn?.addEventListener("click", () => {
-    settingsSoundPreview.playChime(true, alarmSoundInput?.value || getSelectedAlarmSound());
+    sharedAlarmSoundPlayer.playChime(true, alarmSoundInput?.value || getSelectedAlarmSound());
   });
-  aiIconStyleInput?.addEventListener("change", persistAiIconStyle);
-  aiIconColorPicker?.addEventListener("click", (event) => {
-    const btn = event.target.closest(".settings-icon-color-btn");
+
+  aiIconStyleInput?.addEventListener("change", e => {
+    const style = AI_ICON_STYLES.includes(e.target.value) ? e.target.value : DEFAULT_AI_ICON_STYLE;
+    applySettingsUpdates({ aiIconStyle: style });
+    syncAiIconSettingsUi();
+  });
+  aiIconColorPicker?.addEventListener("click", e => {
+    const btn = e.target.closest(".settings-icon-color-btn");
     if (!btn) return;
-    persistAiIconColor(btn.dataset.iconColor);
+    const clean = /^#[0-9a-f]{6}$/i.test(String(btn.dataset.iconColor || ""))
+      ? String(btn.dataset.iconColor)
+      : DEFAULT_AI_ICON_COLOR;
+    applySettingsUpdates({ aiIconColor: clean });
+    syncAiIconSettingsUi();
   });
-  checkUpdateButton?.addEventListener("click", handleManualUpdateCheck);
-  modal.querySelectorAll("[data-settings-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => selectSettingsTab(btn.dataset.settingsTab));
+
+  checkUpdateButton?.addEventListener("click", async () => {
+    if (checkUpdateButton.disabled) return;
+    checkUpdateButton.disabled = true;
+    checkUpdateButton.textContent = "Verificando...";
+    setUpdateStatus("Consultando o GitHub...");
+    try {
+      const { runUpdaterFlow } = await import("../updater/index.js");
+      const result = await runUpdaterFlow({ manual: true, onBeforeModal: close });
+      if (result?.status === "up-to-date") setUpdateStatus("Você já está na versão mais recente ✓", "status-ok");
+      else if (result?.status === "declined") setUpdateStatus(`Nova versão v${result.version} disponível`, "status-ok");
+      else if (result?.status === "unavailable") setUpdateStatus("Verificação disponível apenas no app instalado");
+      else if (result?.status === "error") setUpdateStatus("Não foi possível verificar agora", "status-error", result.error || "");
+      else setUpdateStatus("Verifica automaticamente ao abrir o app");
+    } catch (err) {
+      console.warn("[settings] manual update check failed", err);
+      setUpdateStatus("Não foi possível verificar agora", "status-error", String(err?.message || err));
+    } finally {
+      checkUpdateButton.disabled = false;
+      checkUpdateButton.textContent = "Verificar agora";
+    }
   });
+
+  modal.querySelectorAll("[data-settings-tab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tabName = btn.dataset.settingsTab;
+      modal.querySelectorAll("[data-settings-tab]").forEach(b => {
+        const isActive = b.dataset.settingsTab === tabName;
+        b.classList.toggle("active", isActive);
+        b.setAttribute("aria-selected", String(isActive));
+      });
+      modal.querySelectorAll("[data-settings-pane]").forEach(pane => {
+        const isActive = pane.dataset.settingsPane === tabName;
+        pane.hidden = !isActive;
+        pane.classList.toggle("active", isActive);
+      });
+    });
+  });
+
   applyTheme(currentTheme());
-  applyCardFontSize(currentCardFontSize());
+  applyCardFontSizeUi(currentCardFontSize());
   applyScreenShareProtection(currentScreenShareProtection());
 
-  settingsPersistence.hydrateSettingsFromDb([
-    LINK_STYLE_KEY,
-    LINK_ARROWS_KEY,
-    LINEAGE_HOVER_KEY,
-    THEME_KEY,
-    CARD_FONT_SIZE_KEY,
-    TRANSLATOR_MODE_KEY,
-    OPERATOR_PROFILE_KEY,
-    SCREEN_SHARE_PROTECTION_KEY,
+  appPersistence.hydrateSettingsFromDb([
+    ...Object.values(SETTINGS_KEYS),
     ALARM_SOUND_KEY,
     AI_ICON_STYLE_KEY,
     AI_ICON_COLOR_KEY
   ]).then(() => {
     applyTheme(currentTheme());
-    applyCardFontSize(currentCardFontSize());
+    applyCardFontSizeUi(currentCardFontSize());
     applyScreenShareProtection(currentScreenShareProtection());
     syncAiIconSettingsUi();
   }).catch(() => {});
 
-  window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !modal.hidden) {
-      close();
-    }
+  window.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !modal.hidden) close();
   });
 }

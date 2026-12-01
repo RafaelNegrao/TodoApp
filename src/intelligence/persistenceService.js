@@ -1,3 +1,5 @@
+import { invoke as defaultInvoke, makeId } from "../utils/common.js";
+
 export class PersistenceService {
   constructor(invokeFn = null) {
     this.invoke = invokeFn;
@@ -61,16 +63,13 @@ export class PersistenceService {
               }
             })
             .filter(s => s && typeof s.id === "string" && Array.isArray(s.messages));
-          if (parsed.length > 0) {
-            return parsed;
-          }
+          if (parsed.length > 0) return parsed;
         }
       } catch (err) {
         console.warn("[persistence] db_chat_sessions_load failed", err);
       }
     }
 
-    // Migracao unica a partir do localStorage legado
     if (legacyStorageKey) {
       try {
         const raw = localStorage.getItem(legacyStorageKey);
@@ -87,9 +86,12 @@ export class PersistenceService {
     return [];
   }
 
+  _serializeSessions(sessions) {
+    return JSON.stringify(Array.isArray(sessions) ? sessions.slice(0, 60) : []);
+  }
+
   saveChatSessions(sessions, legacyStorageKey = "") {
-    const safeList = Array.isArray(sessions) ? sessions.slice(0, 60) : [];
-    const serialized = JSON.stringify(safeList);
+    const serialized = this._serializeSessions(sessions);
     if (!this.hasBackend()) {
       if (legacyStorageKey) {
         try {
@@ -99,9 +101,7 @@ export class PersistenceService {
       return;
     }
 
-    if (this.saveSessionsTimer) {
-      clearTimeout(this.saveSessionsTimer);
-    }
+    if (this.saveSessionsTimer) clearTimeout(this.saveSessionsTimer);
     this.saveSessionsTimer = setTimeout(() => {
       this.saveSessionsTimer = 0;
       this.invoke("db_chat_sessions_save", { sessionsJson: serialized }).catch(err => {
@@ -111,8 +111,7 @@ export class PersistenceService {
   }
 
   async saveChatSessionsNow(sessions, legacyStorageKey = "") {
-    const safeList = Array.isArray(sessions) ? sessions.slice(0, 60) : [];
-    const serialized = JSON.stringify(safeList);
+    const serialized = this._serializeSessions(sessions);
     if (this.hasBackend()) {
       await this.invoke("db_chat_sessions_save", { sessionsJson: serialized });
     } else if (legacyStorageKey) {
@@ -148,20 +147,13 @@ export class PersistenceService {
 
   async upsertProjectMemory({ id, scopeKey, kind = "fact", content, source = "ai" }) {
     if (!this.hasBackend() || !content?.trim()) return false;
-    const memId = id || `mem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     await this.invoke("db_memory_upsert", {
-      id: memId,
+      id: id || makeId("mem"),
       scopeKey: scopeKey || "global",
       kind,
       content: content.trim(),
       source
     });
-    return true;
-  }
-
-  async deleteProjectMemory(id) {
-    if (!this.hasBackend() || !id) return false;
-    await this.invoke("db_memory_delete", { id });
     return true;
   }
 
@@ -179,3 +171,5 @@ export class PersistenceService {
     }).catch(() => {});
   }
 }
+
+export const appPersistence = new PersistenceService(defaultInvoke);

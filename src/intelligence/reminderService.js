@@ -1,3 +1,5 @@
+import { clamp } from "../utils/common.js";
+
 export function formatLocalDateTimeInput(date) {
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return "";
@@ -14,9 +16,7 @@ export function normalizeReminder(raw) {
   const mode = raw.mode === "alarm" ? "alarm" : "reminder";
   const repeat = ["none", "interval", "daily", "weekly"].includes(raw.repeat) ? raw.repeat : "none";
   const parsedInterval = parseInt(raw.intervalMinutes, 10);
-  const intervalMinutes = Number.isFinite(parsedInterval)
-    ? Math.min(1440, Math.max(1, parsedInterval))
-    : 30;
+  const intervalMinutes = Number.isFinite(parsedInterval) ? clamp(parsedInterval, 1, 1440) : 30;
   return {
     enabled: raw.enabled !== false,
     mode,
@@ -82,15 +82,6 @@ export function formatReminderSummary(reminder) {
 }
 
 export const ALARM_SOUND_KEY = "todocompanion.settings.alarmSound";
-
-export const ALARM_SOUND_OPTIONS = [
-  { id: "classic", label: "Clássico" },
-  { id: "chime", label: "Sino Cristal" },
-  { id: "pulse", label: "Pulso Digital" },
-  { id: "radar", label: "Radar" },
-  { id: "marimba", label: "Marimba" },
-  { id: "urgent", label: "Urgente" }
-];
 
 const ALARM_SOUND_PROFILES = {
   classic: { type: "triangle", step: 0.16, dur: 0.15, gain: 0.16, notes: [880, 1108.73, 880, 1108.73] },
@@ -185,11 +176,10 @@ export class AlarmSoundPlayer {
 }
 
 export class TaskReminderService {
-  constructor({ getState, onStateMutated, onTrigger, invokeFn = null, pollIntervalMs = 5000 }) {
+  constructor({ getState, onStateMutated, onTrigger, pollIntervalMs = 5000 }) {
     this.getState = getState;
     this.onStateMutated = onStateMutated;
     this.onTrigger = onTrigger;
-    this.invoke = invokeFn;
     this.pollIntervalMs = pollIntervalMs;
     this.timer = null;
   }
@@ -228,20 +218,8 @@ export class TaskReminderService {
     }
 
     for (const item of fired) {
-      this.dispatchWindowsNotification(item);
       this.onTrigger?.(item);
     }
     return fired;
-  }
-
-  dispatchWindowsNotification({ user, task, reminder }) {
-    if (typeof this.invoke !== "function") return;
-    const isAlarm = reminder.mode === "alarm";
-    const prefix = isAlarm ? "Alarme" : "Lembrete";
-    const title = `${prefix} · ${task.title || "Task"}`;
-    const body = reminder.note || (user?.name ? `Projeto: ${user.name}` : "Hora da sua tarefa no TODOCompanion.");
-    this.invoke("send_windows_notification", { title, body, isAlarm }).catch(err => {
-      console.warn("[reminder] send_windows_notification failed", err);
-    });
   }
 }

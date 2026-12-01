@@ -1,3 +1,17 @@
+import {
+  invoke,
+  clamp,
+  makeId,
+  escapeHtml,
+  escapeAttr,
+  normalizeText,
+  formatFileSize,
+  formatCreatedAt,
+  formatTokenCountCompact,
+  bytesToBase64,
+  isTextualAttachment,
+  inferMimeFromFileName
+} from "./utils/common.js";
 import { routeLinkPath } from "./linkRouting.js";
 import {
   GrokDodecahedronRenderer,
@@ -17,7 +31,6 @@ import {
   proposalRequiresPermission,
   describeAiAction,
   shouldAutoCaptureScreen,
-  buildAppContextSnapshot,
   collectRelevantAppAttachments,
   executeAiActionPlan
 } from "./aiAppAgent.js";
@@ -37,32 +50,37 @@ import {
   renderCardTableHtml,
   colIndexToLetter
 } from "./cardTable.js";
-import { PersistenceService } from "./intelligence/persistenceService.js";
+import { appPersistence as persistenceService } from "./intelligence/persistenceService.js";
 import { WorkspaceContextService } from "./intelligence/contextService.js";
 import { WorkspaceUndoStack, buildActionPreviewDiffs } from "./intelligence/actionPreviewUndo.js";
 import {
-  PromptModuleRegistry,
   ConversationContextManager,
   TokenBudgetManager,
   TokenMetricsMonitor
 } from "./intelligence/tokenOptimizer.js";
 import {
   TaskReminderService,
-  AlarmSoundPlayer,
   normalizeReminder,
   formatLocalDateTimeInput,
   formatReminderSummary
 } from "./intelligence/reminderService.js";
+import {
+  sharedDocumentGenerator,
+  normalizeDocumentFormat
+} from "./intelligence/documentGenerator.js";
+import {
+  SETTINGS_KEYS,
+  sharedAlarmSoundPlayer as alarmSoundPlayer,
+  getAppSettingsSnapshot,
+  applySettingsUpdates,
+  initSettings
+} from "./settings/index.js";
 
-const persistenceService = new PersistenceService(
-  typeof window !== "undefined" ? (window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke || null) : null
-);
 const workspaceContextService = new WorkspaceContextService(persistenceService);
-const promptModuleRegistry = new PromptModuleRegistry();
+const promptModuleRegistry = workspaceContextService.promptRegistry;
 const conversationContextManager = new ConversationContextManager({ recentWindowSize: 6 });
 const tokenBudgetManager = new TokenBudgetManager({ maxTotalInputTokens: 5500 });
 const workspaceUndoStack = new WorkspaceUndoStack(15);
-const alarmSoundPlayer = new AlarmSoundPlayer();
 
 const STORAGE_KEY = "todocompanion.state.v4";
 const LEGACY_STORAGE_KEYS = ["todocompanion.state.v3", "todocompanion.state.v2", "todocompanion.state.v1"];
@@ -80,8 +98,6 @@ const LINK_MARGIN = 18;
 const LINK_ARROW_END_GAP = 3;
 const LINK_ARROW_LENGTH = 8;
 const LINK_ARROW_HALF_WIDTH = 8;
-const ACTION_LIST_ARROW_LENGTH = 5;
-const ACTION_LIST_ARROW_HALF_WIDTH = 5;
 
 const STATUS_ORDER = ["ongoing", "stopped", "complete"];
 const STATUS_META = {
@@ -275,6 +291,7 @@ const boardEmptyTitle = document.querySelector("#boardEmptyTitle");
 const boardEmptyHint = document.querySelector("#boardEmptyHint");
 const boardShell = document.querySelector(".board-shell");
 const canvasMetaOverlay = document.querySelector("#canvasMetaOverlay");
+const canvasRichtextToolbar = document.querySelector("#canvasRichtextToolbar");
 const overlayStartInput = document.querySelector("#overlayStartInput");
 const overlayEndInput = document.querySelector("#overlayEndInput");
 const overlayStatusInput = document.querySelector("#overlayStatusInput");
@@ -326,7 +343,6 @@ const canvasStatusInput = document.querySelector("#canvasStatusInput");
 const canvasCancelButton = document.querySelector("#canvasCancelButton");
 const canvasCancelIcon = document.querySelector("#canvasCancelIcon");
 const newCardForm = document.querySelector("#newCardForm");
-const inlineImageInput = document.querySelector("#inlineImageInput");
 const inlineVideoInput = document.querySelector("#inlineVideoInput");
 const updateImageInput = document.querySelector("#updateImageInput");
 const userCreateForm = document.querySelector("#userCreateForm");
@@ -349,8 +365,6 @@ recordButton.innerHTML = icons.record;
 attachmentsOpenFolder.innerHTML = icons.folder;
 
 let state = null;
-let linkMode = false;
-let pendingLink = null;
 let selectedNodeId = null;
 let selectedLinkId = null;
 let dragState = null;
@@ -374,18 +388,10 @@ let attachmentReferenceState = null;
 let clipboardAttachmentState = null;
 let pendingAttachmentReferenceTarget = null;
 
-const TASKS_STATUS_FILTER_KEY = "todocompanion.settings.tasksStatusFilter";
+const TASKS_STATUS_FILTER_KEY = SETTINGS_KEYS.TASKS_STATUS_FILTER;
 let taskStatusFilter = localStorage.getItem(TASKS_STATUS_FILTER_KEY) || "ongoing";
 
-const invoke =
-  window.__TAURI__?.core?.invoke ||
-  window.__TAURI__?.invoke ||
-  null;
-
 init().catch(error => console.error("Falha na inicializacao", error));
-let inlineImageEditorTarget = null;
-let inlineImageNodeTarget = null;
-let nodeToUpdateImage = null;
 
 async function init() {
   state = await initState();
@@ -481,6 +487,7 @@ async function init() {
   boardShell.addEventListener("wheel", handleZoom, { passive: false });
   boardShell.addEventListener("pointerdown", handleBoardPointerDown);
   boardShell.addEventListener("contextmenu", handleBoardContextMenu);
+  initCanvasRichtextToolbar();
   window.onerror = function (msg, url, line, col, error) {
     const text = String(msg || "");
     if (text.includes("ResizeObserver loop")) {
@@ -496,26 +503,6 @@ async function init() {
   document.getElementById("recordedVideoToastInsert")?.addEventListener("click", insertPendingRecordedVideoIntoCard);
   document.getElementById("recordedVideoToastClose")?.addEventListener("click", hideRecordedVideoToast);
   updateImageInput?.addEventListener("change", handleUpdateImage);
-  inlineImageInput?.addEventListener("change", event => {
-    const file = event.target.files[0];
-    if (!file || !window.inlineImageEditorTarget || !window.inlineImageNodeTarget) return;
-
-    const reader = new FileReader();
-    reader.onload = e => {
-      const dataUrl = e.target.result;
-      window.inlineImageEditorTarget.focus();
-      document.execCommand("insertImage", false, dataUrl);
-      document.execCommand("insertHTML", false, "<br>&#8203;");
-      setNodeContent(window.inlineImageNodeTarget, serializeEditableContent(window.inlineImageEditorTarget));
-      saveState();
-      renderNodes();
-
-      window.inlineImageEditorTarget = null;
-      window.inlineImageNodeTarget = null;
-    };
-    reader.readAsDataURL(file);
-    event.target.value = "";
-  });
   inlineVideoInput?.addEventListener("change", async event => {
     const file = event.target.files[0];
     const targetNode = window.inlineVideoNodeTarget;
@@ -547,6 +534,7 @@ async function init() {
   window.addEventListener("resize", () => {
     applyViewport();
     renderLinks();
+    clampReminderPopoverIntoViewport();
   });
   window.addEventListener("focus", () => {
     syncActiveTaskAttachmentsWithDisk();
@@ -554,6 +542,12 @@ async function init() {
 
   window.addEventListener("app:link-style-changed", () => {
     renderLinks();
+  });
+
+  document.addEventListener("selectionchange", () => {
+    const anchor = window.getSelection()?.anchorNode;
+    const card = (anchor?.nodeType === Node.TEXT_NODE ? anchor.parentElement : anchor)?.closest?.(".task-card");
+    if (card?.querySelector(".card-body[contenteditable='true']")) updateFormatButtonStates();
   });
 
   window.addEventListener("keydown", event => {
@@ -629,7 +623,7 @@ async function init() {
   });
 
   scheduleUpdaterCheck();
-  initSettingsModule();
+  initSettings();
 }
 
 function triggerAutoUpdateCheck() {
@@ -645,12 +639,6 @@ function scheduleUpdaterCheck() {
       triggerAutoUpdateCheck();
     }
   });
-}
-
-function initSettingsModule() {
-  import("./settings/index.js")
-    .then(({ initSettings }) => initSettings())
-    .catch(error => console.warn("[settings] failed to load", error));
 }
 
 function closeAllOpenModals() {
@@ -1110,7 +1098,6 @@ function activateTask(taskId) {
 function clearSelection() {
   selectedNodeId = null;
   selectedLinkId = null;
-  pendingLink = null;
   linkDragState = null;
 }
 
@@ -1641,15 +1628,151 @@ function setNodeContent(node, value) {
 
 const FORMAT_COMMANDS = ["bold", "italic", "underline", "strikethrough", "insertUnorderedList", "insertOrderedList"];
 
-function updateFormatButtonStates(card) {
-  const bar = card.querySelector(".card-format-bar");
-  if (!bar) return;
-  bar.querySelectorAll(".card-format-btn[data-command]").forEach(btn => {
+function updateFormatButtonStates() {
+  if (!canvasRichtextToolbar || canvasRichtextToolbar.hidden) return;
+  canvasRichtextToolbar.querySelectorAll(".card-format-btn[data-command]").forEach(btn => {
     const cmd = btn.dataset.command;
     if (FORMAT_COMMANDS.includes(cmd)) {
       btn.classList.toggle("active", document.queryCommandState(cmd));
     }
   });
+}
+
+function getActiveRichtextTarget() {
+  const board = activeBoard();
+  if (!board) return null;
+
+  const resolveCardTarget = nodeId => {
+    if (!nodeId) return null;
+    const node = board.nodes.find(item => item.id === nodeId);
+    if (!node || node.isRoot || node.type === "image" || node.type === "table") return null;
+    const card = nodesLayer?.querySelector(`.task-card[data-id="${CSS.escape(node.id)}"]`);
+    const editor = card?.querySelector(".card-body[contenteditable='true']");
+    if (!card || !editor) return null;
+    return { node, card, editor };
+  };
+
+  const fromSelection = resolveCardTarget(selectedNodeId);
+  if (fromSelection) return fromSelection;
+
+  const focusedCard = document.activeElement?.closest?.(".task-card");
+  return resolveCardTarget(focusedCard?.dataset?.id || null);
+}
+
+function syncCanvasRichtextToolbar() {
+  if (!canvasRichtextToolbar) return;
+  const target = getActiveRichtextTarget();
+  if (!target) {
+    canvasRichtextToolbar.classList.remove("is-visible");
+    canvasRichtextToolbar.hidden = true;
+    return;
+  }
+
+  const swatchHex = CARD_COLOR_PRESETS.find(c => c.id === target.node.color)?.hex || "transparent";
+  const dot = canvasRichtextToolbar.querySelector(".card-color-dot");
+  if (dot) {
+    dot.style.setProperty("--card-swatch", swatchHex);
+  }
+  canvasRichtextToolbar.hidden = false;
+  canvasRichtextToolbar.classList.add("is-visible");
+  updateFormatButtonStates();
+}
+
+function executeRichtextCommand(command, target) {
+  const { node, card, editor } = target;
+  if (command === "insertAttachmentInline") {
+    pickAndInsertAttachmentIntoCard(node, editor, card);
+    return;
+  }
+  if (command === "insertTable") {
+    insertCardTableInEditor(editor, createDefaultTableData(3, 3), node, card);
+    return;
+  }
+  if (command === "insertCheckbox") {
+    editor.focus();
+    const sel = window.getSelection();
+    const html = `<span class="card-todo-wrap" contenteditable="false" data-checked="false"><button type="button" class="card-todo-btn" role="checkbox" aria-checked="false"></button></span> `;
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      const temp = document.createElement("div");
+      temp.innerHTML = html;
+      const frag = document.createDocumentFragment();
+      let lastNode = null;
+      while (temp.firstChild) {
+        lastNode = temp.firstChild;
+        frag.appendChild(lastNode);
+      }
+      range.insertNode(frag);
+      if (lastNode) {
+        range.setStartAfter(lastNode);
+        range.setEndAfter(lastNode);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } else {
+      document.execCommand("insertHTML", false, html);
+    }
+    setNodeContent(node, serializeEditableContent(editor));
+    saveState();
+    return;
+  }
+  editor.focus();
+  document.execCommand(command, false, null);
+  setNodeContent(node, serializeEditableContent(editor));
+  saveState();
+  updateFormatButtonStates();
+}
+
+function initCanvasRichtextToolbar() {
+  if (!canvasRichtextToolbar) return;
+  canvasRichtextToolbar.innerHTML = `
+    <button class="card-format-btn" type="button" data-command="bold" title="Bold (Ctrl+B)">${icons.formatBold}</button>
+    <button class="card-format-btn" type="button" data-command="italic" title="Italic (Ctrl+I)">${icons.formatItalic}</button>
+    <button class="card-format-btn" type="button" data-command="underline" title="Underline (Ctrl+U)">${icons.formatUnderline}</button>
+    <button class="card-format-btn" type="button" data-command="strikethrough" title="Strikethrough">${icons.formatStrikethrough}</button>
+    <div class="card-format-bar-sep"></div>
+    <button class="card-format-btn" type="button" data-command="insertUnorderedList" title="Bulleted List">${icons.formatListBulleted}</button>
+    <button class="card-format-btn" type="button" data-command="insertOrderedList" title="Numbered List">${icons.formatListNumbered}</button>
+    <button class="card-format-btn" type="button" data-command="insertCheckbox" title="Checkbox">${icons.checkbox}</button>
+    <button class="card-format-btn" type="button" data-command="insertTable" title="Insert Table (Excel)">${icons.table}</button>
+    <div class="card-format-bar-sep"></div>
+    <button class="card-format-btn" type="button" data-command="insertAttachmentInline" title="Anexar arquivo (imagem, vídeo, áudio, documento)">${icons.paperclip}</button>
+    <button class="card-format-btn" type="button" data-command="removeFormat" title="Clear Formatting">${icons.formatClear}</button>
+    <div class="card-format-bar-sep"></div>
+    <span class="card-color-wrap"><button class="card-color-btn" type="button" aria-label="Cor do card" title="Mudar cor do card"><span class="card-color-dot" style="--card-swatch:transparent"></span></button></span>
+  `;
+
+  canvasRichtextToolbar.addEventListener("pointerdown", event => {
+    event.stopPropagation();
+  });
+  canvasRichtextToolbar.addEventListener("mousedown", event => {
+    event.preventDefault();
+  });
+  canvasRichtextToolbar.addEventListener("click", event => {
+    const target = getActiveRichtextTarget();
+    if (!target) return;
+
+    const colorBtn = event.target.closest(".card-color-btn");
+    if (colorBtn) {
+      event.preventDefault();
+      event.stopPropagation();
+      openCardColorPopover(colorBtn, target.node, target.card);
+      return;
+    }
+
+    const btn = event.target.closest("[data-command]");
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    executeRichtextCommand(btn.dataset.command, target);
+  });
+
+  nodesLayer?.addEventListener("focusin", () => {
+    syncCanvasRichtextToolbar();
+  });
+
+  syncCanvasRichtextToolbar();
 }
 
 const tableRowPortOffsets = new Map();
@@ -1873,7 +1996,7 @@ function renderNodes() {
       : "";
     card.innerHTML = `
       ${isTableCard ? "" : `<button class="port port-in${linkDragState?.nodeId === node.id && linkDragState?.port === "in" ? " pending" : ""}" data-port="in" type="button" aria-label="Left port"></button>`}
-      ${isTableCard ? "" : `<button class="port port-out${pendingLink?.from === node.id || (linkDragState?.nodeId === node.id && linkDragState?.port === "out") ? " pending" : ""}" data-port="out" type="button" aria-label="Right port"></button>`}
+      ${isTableCard ? "" : `<button class="port port-out${linkDragState?.nodeId === node.id && linkDragState?.port === "out" ? " pending" : ""}" data-port="out" type="button" aria-label="Right port"></button>`}
       <button class="port port-top${linkDragState?.nodeId === node.id && linkDragState?.port === "top" ? " pending" : ""}" data-port="top" type="button" aria-label="Top port"></button>
       <button class="port port-bottom${linkDragState?.nodeId === node.id && linkDragState?.port === "bottom" ? " pending" : ""}" data-port="bottom" type="button" aria-label="Bottom port"></button>
       ${rootCard ? colorPickerBtnHtml : ""}
@@ -1957,24 +2080,7 @@ function renderNodes() {
             <button class="image-card-btn" type="button" data-command="changeImage" title="Change Image">${icons.image}</button>
             <button class="image-card-btn" type="button" data-command="clearImage" title="Remove Image">${icons.close}</button>
           </div>
-        ` : node.type === "image" ? "" : `
-          <div class="card-format-bar" contenteditable="false">
-            <button class="card-format-btn" type="button" data-command="bold" title="Bold (Ctrl+B)">${icons.formatBold}</button>
-            <button class="card-format-btn" type="button" data-command="italic" title="Italic (Ctrl+I)">${icons.formatItalic}</button>
-            <button class="card-format-btn" type="button" data-command="underline" title="Underline (Ctrl+U)">${icons.formatUnderline}</button>
-            <button class="card-format-btn" type="button" data-command="strikethrough" title="Strikethrough">${icons.formatStrikethrough}</button>
-            <div class="card-format-bar-sep"></div>
-            <button class="card-format-btn" type="button" data-command="insertUnorderedList" title="Bulleted List">${icons.formatListBulleted}</button>
-            <button class="card-format-btn" type="button" data-command="insertOrderedList" title="Numbered List">${icons.formatListNumbered}</button>
-            <button class="card-format-btn" type="button" data-command="insertCheckbox" title="Checkbox">${icons.checkbox}</button>
-            <button class="card-format-btn" type="button" data-command="insertTable" title="Insert Table (Excel)">${icons.table}</button>
-            <div class="card-format-bar-sep"></div>
-            <button class="card-format-btn" type="button" data-command="insertAttachmentInline" title="Anexar arquivo (imagem, vídeo, áudio, documento)">${icons.paperclip}</button>
-            <button class="card-format-btn" type="button" data-command="removeFormat" title="Clear Formatting">${icons.formatClear}</button>
-            <div class="card-format-bar-sep"></div>
-            ${colorPickerBtnHtml}
-          </div>
-        `}
+        ` : ""}
       </div>
       <button class="resize-handle" type="button" aria-label="Resize" title="Resize"></button>
     `;
@@ -1993,16 +2099,6 @@ function renderNodes() {
         refreshSelectionClasses();
       }
     }, true);
-
-    card.addEventListener("change", event => {
-      if (event.target.classList.contains("card-todo-checkbox")) {
-        const editor = card.querySelector(".card-body");
-        if (editor) {
-          setNodeContent(node, serializeEditableContent(editor));
-          saveState();
-        }
-      }
-    });
 
     card.addEventListener("dblclick", event => {
       if (event.target.closest("input, textarea, button, video, audio, .root-card-title, .card-inline-video-wrap, .card-inline-audio-wrap, .resize-handle, .port")) {
@@ -2086,72 +2182,6 @@ function renderNodes() {
           openFloatingMediaAskBar(mediaAiBtn, node, mediaTarget);
         }
       });
-
-      const mediaAskForm = card.querySelector(".card-media-ask-bar");
-      if (mediaAskForm && cardMediaInfo) {
-        mediaAskForm.addEventListener("pointerdown", event => {
-          event.stopPropagation();
-        });
-        const mediaAskInput = mediaAskForm.querySelector(".card-media-ask-input");
-        const mediaAskSendBtn = mediaAskForm.querySelector(".card-media-ask-send");
-        const mediaModeBtn = mediaAskForm.querySelector(".card-media-mode-btn");
-        mediaModeBtn?.addEventListener("click", event => {
-          event.preventDefault();
-          event.stopPropagation();
-          const nextAudioOnly = mediaModeBtn.dataset.audioOnly !== "true";
-          mediaModeBtn.dataset.audioOnly = nextAudioOnly ? "true" : "false";
-          mediaModeBtn.classList.toggle("is-audio-only", nextAudioOnly);
-          mediaModeBtn.textContent = nextAudioOnly ? "Só áudio" : "Vídeo";
-          mediaModeBtn.title = nextAudioOnly
-            ? "Modo atual: Apenas áudio (~9x menos tokens · clique para incluir vídeo)"
-            : "Modo atual: Vídeo + áudio (clique para analisar apenas o áudio e economizar ~9x tokens)";
-          if (mediaAskInput) {
-            mediaAskInput.placeholder = nextAudioOnly
-              ? "Pergunte à IA sobre o áudio deste vídeo..."
-              : "Pergunte à IA sobre este vídeo ou áudio...";
-            mediaAskInput.focus();
-          }
-        });
-        const syncMediaAskSendBtn = () => {
-          if (!mediaAskSendBtn) return;
-          const busyHere = cardAnalyzingState?.targetNodeId === node.id;
-          mediaAskSendBtn.classList.toggle("is-stop", busyHere);
-          mediaAskSendBtn.type = busyHere ? "button" : "submit";
-          mediaAskSendBtn.title = busyHere ? "Parar requisição" : "Enviar pergunta (Enter)";
-          mediaAskSendBtn.setAttribute("aria-label", busyHere ? "Parar requisição" : "Enviar pergunta");
-          mediaAskSendBtn.innerHTML = busyHere
-            ? `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" /></svg>`
-            : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></svg>`;
-          mediaAskSendBtn.disabled = busyHere ? false : !String(mediaAskInput?.value || "").trim();
-          if (mediaAskInput) {
-            mediaAskInput.disabled = busyHere;
-          }
-        };
-        mediaAskInput?.addEventListener("input", syncMediaAskSendBtn);
-        mediaAskInput?.addEventListener("keydown", event => {
-          event.stopPropagation();
-          if (event.key === "Escape" && cardAnalyzingState?.targetNodeId !== node.id) {
-            mediaAskForm.hidden = true;
-          }
-        });
-        mediaAskSendBtn?.addEventListener("click", event => {
-          if (cardAnalyzingState?.targetNodeId === node.id) {
-            event.preventDefault();
-            event.stopPropagation();
-            stopActiveCardMediaAsk(node.id);
-          }
-        });
-        mediaAskForm.addEventListener("submit", async event => {
-          event.preventDefault();
-          event.stopPropagation();
-          const q = String(mediaAskInput?.value || "").trim();
-          if (!q || cardAnalyzingState) return;
-          mediaAskInput.value = "";
-          const audioOnly = mediaModeBtn?.dataset.audioOnly === "true";
-          await askAiAboutCardMedia(node, cardMediaInfo, q, { audioOnly });
-        });
-        syncMediaAskSendBtn();
-      }
 
       card.querySelector(".card-check")?.addEventListener("click", event => {
         event.stopPropagation();
@@ -2452,11 +2482,12 @@ function renderNodes() {
     });
     card.querySelector(".resize-handle")?.addEventListener("pointerdown", event => startResize(event, node.id));
 
-    [".card-format-bar", ".image-card-bottom"].forEach(sel => {
-      card.querySelector(sel)?.addEventListener("pointerdown", event => {
+    const imageCardBottom = card.querySelector(".image-card-bottom");
+    if (imageCardBottom) {
+      imageCardBottom.addEventListener("pointerdown", event => {
         event.stopPropagation();
       });
-      card.querySelector(sel)?.addEventListener("click", event => {
+      imageCardBottom.addEventListener("click", event => {
         const btn = event.target.closest("[data-command]");
         if (!btn) return;
         event.preventDefault();
@@ -2465,72 +2496,10 @@ function renderNodes() {
         if (command === "changeImage") {
           document.getElementById('updateImageInput').click();
           window.nodeToUpdateImage = node.id;
-          return;
-        }
-        if (command === "clearImage") {
+        } else if (command === "clearImage") {
           node.imageUrl = null;
           saveState();
           renderNodes();
-          return;
-        }
-        if (command === "transcribeAudio") {
-          handleTranscribeTriggerClick(event, node.id, btn);
-          return;
-        }
-        const editor = card.querySelector(".card-body");
-        if (editor) {
-          if (command === "insertAttachmentInline") {
-            pickAndInsertAttachmentIntoCard(node, editor, card);
-            return;
-          }
-          if (command === "insertTable") {
-            insertCardTableInEditor(editor, createDefaultTableData(3, 3), node, card);
-            return;
-          }
-          if (command === "insertCheckbox") {
-            editor.focus();
-            const sel = window.getSelection();
-            const html = `<span class="card-todo-wrap" contenteditable="false" data-checked="false"><button type="button" class="card-todo-btn" role="checkbox" aria-checked="false"></button></span> `;
-            if (sel && sel.rangeCount > 0) {
-              const range = sel.getRangeAt(0);
-              range.deleteContents();
-              const temp = document.createElement("div");
-              temp.innerHTML = html;
-              const frag = document.createDocumentFragment();
-              let lastNode = null;
-              while (temp.firstChild) {
-                lastNode = temp.firstChild;
-                frag.appendChild(lastNode);
-              }
-              range.insertNode(frag);
-              if (lastNode) {
-                range.setStartAfter(lastNode);
-                range.setEndAfter(lastNode);
-                sel.removeAllRanges();
-                sel.addRange(range);
-              }
-            } else {
-              document.execCommand("insertHTML", false, html);
-            }
-            setNodeContent(node, serializeEditableContent(editor));
-            saveState();
-            return;
-          }
-          editor.focus();
-          document.execCommand(command, false, null);
-          setNodeContent(node, serializeEditableContent(editor));
-          saveState();
-          updateFormatButtonStates(card);
-        }
-      });
-    });
-
-    const formatBar = card.querySelector(".card-format-bar");
-    if (formatBar) {
-      document.addEventListener("selectionchange", () => {
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount && card.contains(sel.anchorNode)) {
-          updateFormatButtonStates(card);
         }
       });
     }
@@ -2621,6 +2590,7 @@ function renderNodes() {
   syncCardRecordingIndicator(transcribeState?.targetNodeId || null);
   syncCardAnalyzingIndicator(cardAnalyzingState?.targetNodeId || null);
   syncCardMediaAiSpheres();
+  syncCanvasRichtextToolbar();
 
   // Segunda passada: com todos os cards no DOM, ler offsetHeight de uma vez
   // (um unico reflow) para cachear a altura real de cada um.
@@ -2812,8 +2782,6 @@ function renderLinks() {
     const arrowTip = insetLinkEndpoint(end, toPort, LINK_ARROW_END_GAP);
     const lineEnd = showArrows ? getArrowBasePoint(arrowTip, toPort, LINK_ARROW_LENGTH) : end;
     const linkStatus = normalizeStatus(to.status);
-    const startStatus = normalizeStatus(from.status);
-    const endStatus = normalizeStatus(to.status);
     const isConnectedToSelected =
       Boolean(selectedNodeId) && (link.from === selectedNodeId || link.to === selectedNodeId);
     const isFlowing = isConnectedToSelected || link.id === selectedLinkId;
@@ -2844,7 +2812,6 @@ function renderLinks() {
       event.stopPropagation();
       selectedLinkId = link.id;
       selectedNodeId = null;
-      pendingLink = null;
       render();
     };
 
@@ -2956,15 +2923,6 @@ function getSvgBounds(nodes, drag) {
     width: Math.max(2400, maxX - minX),
     height: Math.max(2400, maxY - minY)
   };
-}
-
-function createSvgDot(point, status = "ongoing", extraClass = "") {
-  const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-  dot.setAttribute("class", ["link-dot", `status-${normalizeStatus(status)}`, extraClass].filter(Boolean).join(" "));
-  dot.setAttribute("cx", point.x);
-  dot.setAttribute("cy", point.y);
-  dot.setAttribute("r", "5");
-  return dot;
 }
 
 function getLinkMidpoint(pathEl, fallbackStart, fallbackEnd) {
@@ -3109,15 +3067,12 @@ function insetLinkEndpoint(point, port, gap = LINK_ARROW_END_GAP) {
   }
 }
 
-function isOutputPort(port) { return port === "out" || port === "bottom" || port === "top"; }
-function isInputPort(port) { return port === "in" || port === "top" || port === "bottom"; }
-
 function isOrthogonalLinks() {
-  return localStorage.getItem("todocompanion.settings.linkStyle") !== "bezier";
+  return localStorage.getItem(SETTINGS_KEYS.LINK_STYLE) !== "bezier";
 }
 
 function isShowLinkArrows() {
-  return localStorage.getItem("todocompanion.settings.linkArrows") !== "false";
+  return localStorage.getItem(SETTINGS_KEYS.LINK_ARROWS) !== "false";
 }
 
 // Retangulos dos cards inflados pela margem, usados pelo roteador para desviar.
@@ -3674,7 +3629,6 @@ function openSearchResult(result) {
   clearSelection();
 
   if (result.type === "action") {
-    state.viewMode = "canvas";
     selectedNodeId = result.nodeId;
   }
 
@@ -3687,12 +3641,7 @@ function openSearchResult(result) {
   }
 }
 
-function normalizeSearchText(value) {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
+const normalizeSearchText = normalizeText;
 
 function startDockTaskDrag(event, taskId) {
   if (event.button !== 0 || event.target.closest("button")) {
@@ -4540,42 +4489,7 @@ function refreshSelectionClasses() {
   document.querySelectorAll(".task-card").forEach(card => {
     card.classList.toggle("selected", card.dataset.id === selectedNodeId);
   });
-}
-
-function addAction(parentId = null) {
-  const board = activeBoard();
-  if (!board) return;
-  const id = makeId("action");
-  const replyParentId = board.nodes.some(node => node.id === parentId) ? parentId : null;
-  const position = replyParentId
-    ? getReplyActionPosition(board, replyParentId)
-    : getViewportActionPosition();
-  const GRID = 24;
-  const node = {
-    id,
-    title: "",
-    body: "",
-    status: "ongoing",
-    createdAt: new Date().toISOString(),
-    x: Math.round(position.x / GRID) * GRID,
-    y: Math.round(position.y / GRID) * GRID,
-    w: MIN_CARD_WIDTH,
-    h: 144
-  };
-
-  if (replyParentId) {
-    board.nodes.splice(getReplyInsertionIndex(board, replyParentId), 0, node);
-    addLink(replyParentId, id, "out", "in");
-  } else {
-    board.nodes.push(node);
-  }
-
-  pendingCardPop.add(id);
-  selectedNodeId = id;
-  selectedLinkId = null;
-  saveState();
-  render();
-  focusNewlyAddedCard(id);
+  syncCanvasRichtextToolbar();
 }
 
 function getReplyActionPosition(board, parentId) {
@@ -5158,8 +5072,6 @@ function startLinkDrag(event, nodeId, port, row = null) {
   event.stopPropagation();
 
   const point = screenToWorld(event.clientX, event.clientY);
-  linkMode = true;
-  pendingLink = null;
   selectedNodeId = nodeId;
   selectedLinkId = null;
   linkDragState = {
@@ -5473,9 +5385,6 @@ function removeNodesImmediately(nodeIds) {
   }
   if (selectedLinkId && removedSelectedLink) {
     selectedLinkId = null;
-  }
-  if (pendingLink && ids.has(pendingLink.from)) {
-    pendingLink = null;
   }
   saveState();
   render();
@@ -5808,27 +5717,6 @@ function startDrag(event, nodeId) {
   window.addEventListener("pointercancel", stop);
 }
 
-function nextStatus(status) {
-  const current = STATUS_ORDER.indexOf(normalizeStatus(status));
-  return STATUS_ORDER[(current + 1) % STATUS_ORDER.length];
-}
-
-function initials(value = "") {
-  const words = String(value).trim().split(/\s+/).filter(Boolean);
-  if (!words.length) {
-    return "U";
-  }
-  return words.slice(0, 2).map(word => word[0]).join("").toUpperCase();
-}
-
-function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max);
-}
-
-function makeId(prefix) {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 const VIDEO_FILE_EXTENSIONS = new Set(["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"]);
 const AUDIO_FILE_EXTENSIONS = new Set(["m4a", "mp3", "wav", "ogg", "aac", "flac", "opus", "wma"]);
 
@@ -5954,54 +5842,11 @@ async function attachMediaPathToCard(node, cardEl, sourcePath, kindOverride = nu
   }
 }
 
-async function pickAndInsertMediaIntoCard(node, cardEl, kind = "video") {
-  if (!node) return;
-  const mediaKind = kind === "audio" ? "audio" : "video";
-  const user = activeUser();
-  const task = activeMainTask();
-  if (invoke && user && task) {
-    try {
-      const subDir = `task${task.number}/anexos`;
-      const pickedPath = await invoke("attachment_pick_file", {
-        userId: user.id,
-        subDir,
-        filterKind: mediaKind
-      });
-      if (pickedPath) {
-        await attachMediaPathToCard(node, cardEl, pickedPath, mediaKind);
-      }
-      return;
-    } catch (error) {
-      console.warn("Falha ao abrir seletor nativo de mídia", error);
-    }
-  }
-  window.inlineVideoNodeTarget = node;
-  window.inlineVideoCardTarget = cardEl;
-  window.inlineMediaKindTarget = mediaKind;
-  const input = document.getElementById("inlineVideoInput");
-  if (input) {
-    input.accept = mediaKind === "audio" ? "audio/*" : "video/*";
-    input.click();
-  }
-}
-
 async function insertImagePathIntoCard(node, cardEl, pickedPath) {
   const bytes = await invoke("read_file_bytes", { path: pickedPath });
   if (!bytes || !bytes.length) return;
-  const ext = pickedPath.split(".").pop()?.toLowerCase() || "png";
-  let mimeType = "image/png";
-  if (ext === "jpg" || ext === "jpeg") mimeType = "image/jpeg";
-  else if (ext === "gif") mimeType = "image/gif";
-  else if (ext === "webp") mimeType = "image/webp";
-  else if (ext === "svg") mimeType = "image/svg+xml";
-  else if (ext === "bmp") mimeType = "image/bmp";
-
-  let binary = "";
-  const CHUNK_SIZE = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
-    binary += String.fromCharCode.apply(null, bytes.slice(i, i + CHUNK_SIZE));
-  }
-  const dataUrl = `data:${mimeType};base64,${window.btoa(binary)}`;
+  const mimeType = inferMimeFromFileName(pickedPath) || "image/png";
+  const dataUrl = `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   const currentContent = getNodeContent(node) || "";
   const separator = currentContent && !currentContent.endsWith("\n") ? "\n" : "";
   setNodeContent(node, `${currentContent}${separator}![image](${dataUrl})\n`);
@@ -6094,57 +5939,6 @@ async function pickAndInsertAttachmentIntoCard(node, editor, cardEl) {
   }
 }
 
-async function pickAndInsertImageIntoCard(node, editor, cardEl) {
-  if (!node || !editor) return;
-  const user = activeUser();
-  const task = activeMainTask();
-  if (invoke && user && task) {
-    try {
-      const subDir = `task${task.number}/anexos`;
-      const pickedPath = await invoke("attachment_pick_file", {
-        userId: user.id,
-        subDir,
-        filterKind: "image"
-      });
-      if (!pickedPath) return;
-      const bytes = await invoke("read_file_bytes", { path: pickedPath });
-      if (!bytes || !bytes.length) return;
-      const ext = pickedPath.split(".").pop()?.toLowerCase() || "png";
-      let mimeType = "image/png";
-      if (ext === "jpg" || ext === "jpeg") mimeType = "image/jpeg";
-      else if (ext === "gif") mimeType = "image/gif";
-      else if (ext === "webp") mimeType = "image/webp";
-      else if (ext === "svg") mimeType = "image/svg+xml";
-      else if (ext === "bmp") mimeType = "image/bmp";
-
-      let binary = "";
-      const CHUNK_SIZE = 0x8000;
-      for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
-        binary += String.fromCharCode.apply(null, bytes.slice(i, i + CHUNK_SIZE));
-      }
-      const dataUrl = `data:${mimeType};base64,${window.btoa(binary)}`;
-      const currentContent = getNodeContent(node) || "";
-      const separator = currentContent && !currentContent.endsWith("\n") ? "\n" : "";
-      setNodeContent(node, `${currentContent}${separator}![image](${dataUrl})\n`);
-      saveState();
-      renderNodes();
-      renderLinks();
-      setTimeout(() => {
-        const resolvedCard = cardEl?.isConnected
-          ? cardEl
-          : nodesLayer.querySelector(`.task-card[data-id="${node.id}"]`);
-        if (resolvedCard) scheduleNodeHeightSync(node.id, resolvedCard);
-      }, 60);
-      return;
-    } catch (error) {
-      console.warn("Falha ao abrir seletor nativo de imagem", error);
-    }
-  }
-  window.inlineImageEditorTarget = editor;
-  window.inlineImageNodeTarget = node;
-  document.getElementById("inlineImageInput")?.click();
-}
-
 function embedMediaAttachmentIntoBoard(att) {
   const user = activeUser();
   const board = activeBoard();
@@ -6202,13 +5996,7 @@ function embedMediaAttachmentIntoBoard(att) {
   }
 }
 
-const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>"]+/g;
 const BODY_TOKEN_PATTERN = /\[\[table:([A-Za-z0-9_-]+)\]\]|!\[image\]\(([^)]+)\)|@\[([^\]\r\n]+)\]\(attachment:([^)]+)\)|\[([ xX])\] |!\[video\]\(([^)]+)\)|!\[audio\]\(([^)]+)\)|(?:https?:\/\/|www\.)(?:(?!@\[)[^\s<>"])+/g;
-
-function extractUrl(text) {
-  const match = String(text || "").match(URL_PATTERN);
-  return match ? match[0] : null;
-}
 
 function toAbsoluteUrl(url) {
   return /^https?:\/\//i.test(url) ? url : `https://${url}`;
@@ -6256,7 +6044,7 @@ function renderBodyHtml(text) {
 
   for (const match of source.matchAll(BODY_TOKEN_PATTERN)) {
     const index = match.index ?? 0;
-    html += preserveFormatTags(escapeHtmlPreservingFormats(source.slice(lastIndex, index)));
+    html += preserveFormatTags(escapeHtml(source.slice(lastIndex, index)));
 
     if (match[1] !== undefined) {
       html += renderCardTableHtml(decodeTableData(match[1]));
@@ -6285,14 +6073,7 @@ function renderBodyHtml(text) {
     lastIndex = index + match[0].length;
   }
 
-  return html + preserveFormatTags(escapeHtmlPreservingFormats(source.slice(lastIndex)));
-}
-
-function escapeHtmlPreservingFormats(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return html + preserveFormatTags(escapeHtml(source.slice(lastIndex)));
 }
 
 function preserveFormatTags(escaped) {
@@ -6673,17 +6454,6 @@ function getEditableTrigger(editable) {
   };
 }
 
-function placeCaretAfter(node) {
-  if (!node) return;
-  const sel = window.getSelection();
-  if (!sel) return;
-  const range = document.createRange();
-  range.setStartAfter(node);
-  range.collapse(true);
-  sel.removeAllRanges();
-  sel.addRange(range);
-}
-
 function insertChipAtTrigger(trigger, att) {
   const { editor, container, triggerStart, triggerEnd } = trigger;
   if (!editor || !container?.isConnected || !att) return false;
@@ -6729,35 +6499,7 @@ function removeChipFromEditable(editable, chipElement) {
   return true;
 }
 
-function escapeHtml(value = "") {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-function formatCreatedAt(isoString) {
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return "";
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const year = String(date.getFullYear());
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${day}/${month}/${year} ${hours}:${minutes}`;
-}
-
-function escapeAttr(value = "") {
-  return escapeHtml(value).replaceAll('"', "&quot;");
-}
-
-// Mesma regra de activeBoard: com activeTaskId em null nao ha task alvo, senao os
-// anexos passariam a mirar a primeira task mesmo com nada selecionado.
-function activeMainTask() {
-  const user = activeUser();
-  if (!user || user.activeTaskId === null) return null;
-  return user.tasks.find(t => t.id === user.activeTaskId) || user.tasks[0] || null;
-}
+const activeMainTask = activeBoard;
 
 function findActiveAttachmentById(attachmentId) {
   const task = activeMainTask();
@@ -7144,19 +6886,12 @@ function closeAttachmentReferencePicker(editable = null) {
 
 function getAttachmentReferenceItems(query = "") {
   const items = activeMainTask()?.attachments || [];
-  const normalizedQuery = normalizeAttachmentReferenceText(query);
+  const normalizedQuery = normalizeText(query);
   if (!normalizedQuery) {
     return items;
   }
 
-  return items.filter(att => normalizeAttachmentReferenceText(att.name).includes(normalizedQuery));
-}
-
-function normalizeAttachmentReferenceText(value = "") {
-  return String(value)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
+  return items.filter(att => normalizeText(att.name).includes(normalizedQuery));
 }
 
 function renderAttachmentReferencePicker() {
@@ -8292,7 +8027,6 @@ function hideRecordingIndicator() {
 const GEMINI_API_KEY_STORAGE = "todocompanion.settings.geminiApiKey";
 const DEFAULT_ENV_GEMINI_KEY = "";
 const DEFAULT_ENV_GEMINI_MODEL = "gemini-2.5-flash-lite";
-const LIVE_TRANSCRIBE_INTERVAL_MS = 3800;
 
 let transcribeState = null;
 let cardAnalyzingState = null;
@@ -8516,8 +8250,7 @@ async function askAiAboutCardMedia(node, mediaInfo, question, { audioOnly = fals
 
 function formatEstimatedAudioTokens(ms) {
   const secs = Math.max(1, Math.floor((Number(ms) || 0) / 1000));
-  const est = secs * 32 + 220;
-  return est >= 1000 ? `~${(est / 1000).toFixed(1)}k tok` : `~${est} tok`;
+  return `~${formatTokenCountCompact(secs * 32 + 220)} tok`;
 }
 
 function getGeminiApiKey() {
@@ -8694,71 +8427,6 @@ async function startAudioTranscription(targetNodeId) {
   }
 }
 
-function flushLiveAudioSegment(tState, isFinalStop = false) {
-  if (tState.nativeCaptureStarted) {
-    queueSegmentTranscription(tState, isFinalStop, null, "audio/wav");
-    return;
-  }
-
-  const prevRecorder = tState.activeRecorder;
-  if (!isFinalStop && tState.audioStream) {
-    tState.activeRecorder = createSegmentRecorder(tState.audioStream, tState.mimeType, (blob, cleanMime) => {
-      queueSegmentTranscription(tState, false, blob, cleanMime);
-    });
-  } else {
-    tState.activeRecorder = null;
-  }
-
-  if (prevRecorder && prevRecorder.state !== "inactive") {
-    try {
-      prevRecorder.stop();
-    } catch (_) { }
-  }
-}
-
-function queueSegmentTranscription(tState, isFinalStop, jsBlob = null, cleanMime = "audio/webm") {
-  tState.flushChain = tState.flushChain.then(async () => {
-    try {
-      let base64Audio = "";
-      if (jsBlob && jsBlob.size >= 512) {
-        base64Audio = await blobToBase64(jsBlob);
-      }
-
-      let transcript = "";
-      let chunkTokens = 0;
-      if (tState.nativeCaptureStarted && invoke) {
-        const res = await invoke("ai_audio_capture_flush_and_transcribe", {
-          stop: isFinalStop,
-          fallbackMimeType: cleanMime,
-          fallbackAudioBase64: base64Audio || null
-        });
-        if (res && typeof res === "object") {
-          transcript = String(res.text || "");
-          chunkTokens = Number(res.total_tokens) || 0;
-        } else {
-          transcript = String(res || "");
-        }
-      } else if (base64Audio) {
-        transcript = await requestGeminiTranscription(getGeminiApiKey(), cleanMime, base64Audio);
-      }
-
-      if (chunkTokens > 0) {
-        tState.totalTokens = (tState.totalTokens || 0) + chunkTokens;
-        if (transcribeState === tState) {
-          updateTranscribeUi(true, tState.targetNodeId, tState.totalTokens);
-        }
-      }
-
-      const cleaned = String(transcript || "").trim();
-      if (cleaned) {
-        insertTranscriptionIntoBoard(tState, cleaned);
-      }
-    } catch (err) {
-      console.warn("Falha ao transcrever trecho de audio", err);
-    }
-  });
-}
-
 async function stopAudioTranscription() {
   const tState = transcribeState;
   if (!tState || tState.stopped) return;
@@ -8930,9 +8598,7 @@ function insertTranscriptionIntoBoard(tState, transcriptText, usedTokens = 0) {
 
   const existing = String(getNodeContent(node) || "").trim();
   const tokCount = Number(usedTokens) || 0;
-  const tokLabel = tokCount > 0
-    ? `\n<i>· ${tokCount >= 1000 ? `${(tokCount / 1000).toFixed(1)}k` : tokCount} tok</i>`
-    : "";
+  const tokLabel = tokCount > 0 ? `\n<i>· ${formatTokenCountCompact(tokCount)} tok</i>` : "";
   const entryText = `${transcriptText}${tokLabel}`;
   const combined = existing ? `${existing}\n${entryText}` : entryText;
   setNodeContent(node, combined);
@@ -9326,20 +8992,8 @@ async function setupFileDrop() {
             }
             const bytes = await invoke("read_file_bytes", { path });
             if (bytes && bytes.length) {
-              const ext = path.split('.').pop().toLowerCase();
-              let mimeType = "image/png";
-              if (ext === "jpg" || ext === "jpeg") mimeType = "image/jpeg";
-              else if (ext === "gif") mimeType = "image/gif";
-              else if (ext === "webp") mimeType = "image/webp";
-              else if (ext === "svg") mimeType = "image/svg+xml";
-
-              let binary = '';
-              const len = bytes.length;
-              const CHUNK_SIZE = 0x8000; // 32768
-              for (let i = 0; i < len; i += CHUNK_SIZE) {
-                binary += String.fromCharCode.apply(null, bytes.slice(i, i + CHUNK_SIZE));
-              }
-              const dataUrl = `data:${mimeType};base64,${window.btoa(binary)}`;
+              const mimeType = inferMimeFromFileName(path) || "image/png";
+              const dataUrl = `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 
               if (node.type === "image") {
                 node.imageUrl = dataUrl;
@@ -9382,33 +9036,6 @@ function activeTaskHasAttachments() {
 function updateAttachButtonState() {
   if (!canvasAttachButton) return;
   canvasAttachButton.classList.toggle("has-attachments", activeTaskHasAttachments());
-}
-
-function inferMimeFromFileName(name) {
-  const ext = String(name || "").split(".").pop()?.toLowerCase() || "";
-  const map = {
-    mp4: "video/mp4",
-    m4v: "video/mp4",
-    webm: "video/webm",
-    mov: "video/quicktime",
-    mkv: "video/x-matroska",
-    avi: "video/x-msvideo",
-    ogv: "video/ogg",
-    m4a: "audio/mp4",
-    mp3: "audio/mpeg",
-    wav: "audio/wav",
-    ogg: "audio/ogg",
-    aac: "audio/aac",
-    flac: "audio/flac",
-    png: "image/png",
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    gif: "image/gif",
-    webp: "image/webp",
-    svg: "image/svg+xml",
-    pdf: "application/pdf"
-  };
-  return map[ext] || "";
 }
 
 function updateCardReferencesForRenamedAttachment(task, userId, oldFile, newFile, attId, newName) {
@@ -10081,14 +9708,6 @@ async function deleteAttachment(att) {
   }
 }
 
-function formatFileSize(bytes) {
-  if (!Number.isFinite(bytes)) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
-
 // -------------------------------------------------------------
 // VISUALIZADOR DE IMAGEM EM TELA CHEIA (ZOOM & PAN INTERATIVO)
 // -------------------------------------------------------------
@@ -10276,7 +9895,7 @@ function initCanvasMetaResponsive() {
 // AI TRANSLATOR & GENERAL AI CHAT (WITH ATTACHMENTS & SESSIONS)
 // -------------------------------------------------------------
 const AI_TONE_STORAGE_KEY = "todocompanion.ai.formality";
-const AI_TRANSLATOR_MODE_STORAGE_KEY = "todocompanion.settings.translatorMode";
+const AI_TRANSLATOR_MODE_STORAGE_KEY = SETTINGS_KEYS.TRANSLATOR_MODE;
 const AI_PANEL_WIDTH_STORAGE_KEY = "todocompanion.ai.panelWidth";
 const AI_CHAT_LEGACY_STORAGE_KEY = "todocompanion.ai.chatHistory.v1";
 const AI_CHAT_SESSIONS_KEY = "todocompanion.ai.chatSessions.v2";
@@ -10292,26 +9911,6 @@ function describeFormalityLabel(val) {
   if (num <= 60) return "Balanced";
   if (num <= 80) return "Formal";
   return "Very Formal";
-}
-
-function isTextualAttachment(mimeType, fileName) {
-  const mime = String(mimeType || "").toLowerCase();
-  const name = String(fileName || "").toLowerCase();
-  if (
-    mime.startsWith("text/") ||
-    mime.includes("json") ||
-    mime.includes("xml") ||
-    mime.includes("javascript") ||
-    mime.includes("typescript") ||
-    mime.includes("yaml") ||
-    mime.includes("csv") ||
-    mime.includes("sql")
-  ) {
-    return true;
-  }
-  return /\.(txt|md|json|csv|tsv|log|js|ts|jsx|tsx|py|rs|cs|java|c|cpp|h|html|css|scss|sql|xml|yml|yaml|toml|ini|env|sh|bat|ps1)$/i.test(
-    name
-  );
 }
 
 function compressImageDataUrl(dataUrl, mimeType, maxDimension = 1440) {
@@ -10402,52 +10001,10 @@ function readFileAsAttachment(file) {
   });
 }
 
-function inferMimeTypeFromFileName(fileName) {
-  const ext = String(fileName || "").split(".").pop()?.toLowerCase() || "";
-  const mimeMap = {
-    png: "image/png",
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    gif: "image/gif",
-    webp: "image/webp",
-    svg: "image/svg+xml",
-    bmp: "image/bmp",
-    pdf: "application/pdf",
-    mp3: "audio/mpeg",
-    wav: "audio/wav",
-    m4a: "audio/mp4",
-    ogg: "audio/ogg",
-    flac: "audio/flac",
-    mp4: "video/mp4",
-    webm: "video/webm",
-    mov: "video/quicktime",
-    json: "application/json",
-    xml: "application/xml",
-    csv: "text/csv",
-    md: "text/markdown",
-    html: "text/html",
-    css: "text/css",
-    js: "text/javascript",
-    ts: "text/typescript"
-  };
-  if (mimeMap[ext]) return mimeMap[ext];
-  return isTextualAttachment("", fileName) ? "text/plain" : "application/octet-stream";
-}
-
-function bytesToBase64(bytes) {
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
-  let binary = "";
-  const CHUNK_SIZE = 0x8000;
-  for (let i = 0; i < arr.length; i += CHUNK_SIZE) {
-    binary += String.fromCharCode.apply(null, arr.subarray(i, i + CHUNK_SIZE));
-  }
-  return window.btoa(binary);
-}
-
 function buildAttachmentFromPathBytes(filePath, bytes) {
   const normalized = String(filePath || "").replace(/\\/g, "/");
   const name = normalized.split("/").pop() || `attachment-${Date.now()}`;
-  const mimeType = inferMimeTypeFromFileName(name);
+  const mimeType = inferMimeFromFileName(name, { fallbackByText: true });
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
 
   if (isTextualAttachment(mimeType, name)) {
@@ -10591,10 +10148,10 @@ function initAiTranslatorPanel() {
   const liveCoachTokenCountEl = document.getElementById("aiLiveCoachTokenCount");
   let liveCoachTokenTotal = 0;
   let liveCoachAdviceHistory = [];
-  let liveCoachOutputMode = localStorage.getItem("todocompanion.settings.liveCoachOutputMode") === "reply"
+  let liveCoachOutputMode = localStorage.getItem(SETTINGS_KEYS.LIVE_COACH_OUTPUT_MODE) === "reply"
     ? "reply"
     : "translation";
-  let liveCoachMode = localStorage.getItem("todocompanion.settings.liveCoachMode") === "formal"
+  let liveCoachMode = localStorage.getItem(SETTINGS_KEYS.LIVE_COACH_MODE) === "formal"
     ? "formal"
     : "natural";
   const chatNewPillBtn = document.getElementById("aiChatNewPill");
@@ -10835,7 +10392,7 @@ function initAiTranslatorPanel() {
   function createEmptySession() {
     const now = new Date().toISOString();
     return {
-      id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: makeId("chat"),
       title: "New chat",
       createdAt: now,
       updatedAt: now,
@@ -11199,24 +10756,6 @@ function initAiTranslatorPanel() {
       applyViewport();
       renderLinks();
       if (isChat) {
-        renderChatMessages();
-        chatInput?.focus();
-      } else {
-        trInput?.focus();
-      }
-    });
-  }
-
-  function setMode(mode) {
-    currentMode = mode === "chat" ? "chat" : "translate";
-    const isChat = currentMode === "chat";
-    if (translateView) translateView.hidden = isChat;
-    if (chatView) chatView.hidden = !isChat;
-    syncTopbarActiveButtons();
-
-    requestAnimationFrame(() => {
-      if (isChat) {
-        renderSessionsList();
         renderChatMessages();
         chatInput?.focus();
       } else {
@@ -11837,11 +11376,9 @@ function initAiTranslatorPanel() {
     chatPendingListEl.innerHTML = "";
     if (!pendingAttachments.length) {
       chatPendingListEl.hidden = true;
-      updateChatTokenCounter();
       return;
     }
     chatPendingListEl.hidden = false;
-    updateChatTokenCounter();
 
     pendingAttachments.forEach((att, idx) => {
       const tile = document.createElement("div");
@@ -12521,7 +12058,7 @@ function initAiTranslatorPanel() {
         }
 
         const runProposalExecution = async footEl => {
-          const undoBatchId = `undo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          const undoBatchId = makeId("undo");
           workspaceUndoStack.capture(undoBatchId, state);
           proposal.undoBatchId = undoBatchId;
           proposal.undone = false;
@@ -12573,6 +12110,10 @@ function initAiTranslatorPanel() {
 
           proposal.status = "approved";
           proposal.results = results;
+          const generatedDocs = results.map(r => r?.generatedDoc).filter(Boolean);
+          if (generatedDocs.length > 0) {
+            msg.generatedDocs = generatedDocs;
+          }
           delete proposal.stepStates;
           const okCount = results.filter(r => r?.ok).length;
           persistenceService.logAiActivity({
@@ -12660,6 +12201,48 @@ function initAiTranslatorPanel() {
 
         row.appendChild(cardEl);
         revealTargets.push(cardEl);
+      }
+
+      const messageDocs = Array.isArray(msg.generatedDocs) && msg.generatedDocs.length > 0
+        ? msg.generatedDocs
+        : (msg.proposal?.results || []).map(r => r?.generatedDoc).filter(Boolean);
+      if (isModel && messageDocs.length > 0) {
+        const chatDocsWrap = document.createElement("div");
+        chatDocsWrap.className = "ai-chat-generated-docs";
+        messageDocs.forEach(docInfo => {
+          const docCard = document.createElement("div");
+          docCard.className = "ai-generated-doc-row";
+
+          const badge = document.createElement("span");
+          badge.className = "ai-generated-doc-badge";
+          badge.textContent = String(docInfo.format || "DOC").toUpperCase();
+
+          const nameEl = document.createElement("span");
+          nameEl.className = "ai-generated-doc-name";
+          nameEl.textContent = docInfo.name || "documento";
+          nameEl.title = docInfo.name || "";
+
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "ai-generated-doc-btn primary";
+          openBtn.textContent = "Abrir";
+          openBtn.addEventListener("click", () => {
+            invoke?.("attachment_open", { userId: docInfo.userId, file: docInfo.file }).catch(() => { });
+          });
+
+          const folderBtn = document.createElement("button");
+          folderBtn.type = "button";
+          folderBtn.className = "ai-generated-doc-btn";
+          folderBtn.textContent = "Pasta";
+          folderBtn.addEventListener("click", () => {
+            invoke?.("attachment_open_folder", { userId: docInfo.userId, subDir: docInfo.subDir }).catch(() => { });
+          });
+
+          docCard.append(badge, nameEl, openBtn, folderBtn);
+          chatDocsWrap.appendChild(docCard);
+        });
+        row.appendChild(chatDocsWrap);
+        revealTargets.push(chatDocsWrap);
       }
 
       if (isModel && msg.questionSet && Array.isArray(msg.questionSet.questions) && msg.questionSet.questions.length > 0) {
@@ -12991,7 +12574,6 @@ function initAiTranslatorPanel() {
     });
 
     syncChatModelLabel();
-    updateChatTokenCounter();
 
     if (chatBusy) {
       const working = document.createElement("div");
@@ -13012,14 +12594,6 @@ function initAiTranslatorPanel() {
 
     chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
   }
-
-  function formatTokenCountCompact(count) {
-    const n = Math.max(0, Math.round(Number(count) || 0));
-    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-    return String(n);
-  }
-
-  function updateChatTokenCounter() { }
 
   async function sendChatMessage(rawText) {
     const text = String(rawText || "").trim();
@@ -13126,14 +12700,7 @@ function initAiTranslatorPanel() {
           hasAttachments: currentAttachments.length > 0,
           hasAppAttachments: relevantAppAttachments.length > 0,
           willCaptureScreen,
-          operatorProfile: localStorage.getItem("todocompanion.settings.aiOperatorProfile") || "",
-          settings: {
-            theme: localStorage.getItem("todocompanion.settings.theme") || "claude-dark",
-            cardFontSize: Number(localStorage.getItem("todocompanion.settings.cardFontSize") || 14),
-            linkStyle: localStorage.getItem("todocompanion.settings.linkStyle") || "orthogonal",
-            linkArrows: localStorage.getItem("todocompanion.settings.linkArrows") !== "false",
-            translatorMode: localStorage.getItem("todocompanion.settings.translatorMode") || "manual"
-          }
+          ...getAppSettingsSnapshot()
         });
         const parsedContextObj = JSON.parse(rawAppContext || "{}");
         loadedModules = Array.isArray(parsedContextObj.activeModules) && parsedContextObj.activeModules.length
@@ -13177,8 +12744,9 @@ function initAiTranslatorPanel() {
 
       if (reqId !== activeChatRequestId) return;
 
-      const { cleanText: afterActionsText, proposal } = extractAiActionProposal(String(reply || ""));
-      const { cleanText, questionSet } = extractAiQuestions(afterActionsText);
+      const { cleanText: afterActionsText, proposal: rawProposal } = extractAiActionProposal(String(reply || ""));
+      const { cleanText: rawCleanText, questionSet } = extractAiQuestions(afterActionsText);
+      const { proposal, cleanText } = ensureRequestedDocumentAction(text, rawProposal, rawCleanText);
       const cleaned =
         cleanText ||
         (proposal ? proposal.summary : questionSet ? "" : "(No response)");
@@ -13478,7 +13046,7 @@ function initAiTranslatorPanel() {
       const mode = btn.dataset.coachMode === "formal" ? "formal" : "natural";
       if (mode === liveCoachMode) return;
       liveCoachMode = mode;
-      localStorage.setItem("todocompanion.settings.liveCoachMode", mode);
+      persistenceService.saveSetting(SETTINGS_KEYS.LIVE_COACH_MODE, mode);
       syncLiveCoachModeUi();
       renderLiveCoachAdviceHistory();
       setLiveCoachMenuOpen(false);
@@ -13489,7 +13057,7 @@ function initAiTranslatorPanel() {
       const mode = btn.dataset.outputMode === "reply" ? "reply" : "translation";
       if (mode === liveCoachOutputMode) return;
       liveCoachOutputMode = mode;
-      localStorage.setItem("todocompanion.settings.liveCoachOutputMode", mode);
+      persistenceService.saveSetting(SETTINGS_KEYS.LIVE_COACH_OUTPUT_MODE, mode);
       syncLiveCoachOutputModeUi();
       liveCoachAdviceHistory = [];
       liveCoachMessagesEl?.querySelectorAll(".ai-chat-msg").forEach(row => row.remove());
@@ -13960,7 +13528,7 @@ async function runSingleAiAppAction(action, ctx) {
 
     case "create_card": {
       if (action.cardType === "table" || action.cardType === "todo_table") {
-        return executeAiAppAction(
+        return runSingleAiAppAction(
           {
             ...action,
             type: "create_table_card",
@@ -14314,46 +13882,7 @@ async function runSingleAiAppAction(action, ctx) {
     }
 
     case "update_settings": {
-      if (action.theme && ["claude-dark", "light-claude", "dracula"].includes(action.theme)) {
-        localStorage.setItem("todocompanion.settings.theme", action.theme);
-        if (action.theme === "claude-dark") delete document.documentElement.dataset.theme;
-        else document.documentElement.dataset.theme = action.theme;
-      }
-      if (action.cardFontSize) {
-        const sz = clamp(Number(action.cardFontSize), 10, 36);
-        localStorage.setItem("todocompanion.settings.cardFontSize", String(sz));
-        document.documentElement.style.setProperty("--card-font-size", `${sz}px`);
-        window.dispatchEvent(new CustomEvent("app:card-font-size-changed", { detail: { fontSize: sz } }));
-      }
-      if (action.linkStyle === "orthogonal" || action.linkStyle === "bezier") {
-        localStorage.setItem("todocompanion.settings.linkStyle", action.linkStyle);
-        window.dispatchEvent(new CustomEvent("app:link-style-changed"));
-      }
-      if (typeof action.linkArrows === "boolean") {
-        localStorage.setItem("todocompanion.settings.linkArrows", String(action.linkArrows));
-        window.dispatchEvent(new CustomEvent("app:link-style-changed"));
-      }
-      if (action.translatorMode === "auto" || action.translatorMode === "manual") {
-        localStorage.setItem("todocompanion.settings.translatorMode", action.translatorMode);
-        window.dispatchEvent(new CustomEvent("app:translator-mode-changed"));
-      }
-      if (action.aiIconStyle === "dodecahedron" || action.aiIconStyle === "flat-eyes") {
-        localStorage.setItem("todocompanion.settings.aiIconStyle", action.aiIconStyle);
-        window.dispatchEvent(new CustomEvent("app:ai-icon-style-changed", { detail: { style: action.aiIconStyle } }));
-      }
-      if (action.aiIconColor && /^#[0-9a-f]{6}$/i.test(String(action.aiIconColor))) {
-        localStorage.setItem("todocompanion.settings.aiIconColor", String(action.aiIconColor));
-        window.dispatchEvent(new CustomEvent("app:ai-icon-style-changed", { detail: { color: String(action.aiIconColor) } }));
-      }
-      if (action.alarmSound) {
-        localStorage.setItem("todocompanion.settings.alarmSound", String(action.alarmSound));
-      }
-      if (typeof action.screenShareProtection === "boolean") {
-        localStorage.setItem("todocompanion.settings.hideFromScreenShare", String(action.screenShareProtection));
-        if (typeof invoke === "function") {
-          invoke("set_screen_share_protection", { enabled: action.screenShareProtection }).catch(() => {});
-        }
-      }
+      applySettingsUpdates(action);
       return { message: "Configurações atualizadas" };
     }
 
@@ -14371,9 +13900,112 @@ async function runSingleAiAppAction(action, ctx) {
       return { message: `Memória salva (${scopeKey === "global" ? "global" : "projeto atual"})` };
     }
 
+    case "generate_document": {
+      const user = activeUser();
+      const task = activeMainTask();
+      const board = activeBoard();
+      if (!user || !task) throw new Error("Nenhuma task ativa para salvar o documento.");
+
+      const generated = sharedDocumentGenerator.generate(action, { user, task, board });
+      const subDir = `task${task.number}/anexos`;
+      let savedInfo = null;
+      let attachment = null;
+
+      if (typeof invoke === "function") {
+        savedInfo = await invoke("attachment_save_from_bytes", {
+          userId: user.id,
+          subDir,
+          fileName: generated.fileName,
+          bytes: Array.from(generated.bytes)
+        });
+        attachment = pushAttachment(task, savedInfo, generated.mimeType);
+        if (action.openFile === true) {
+          invoke("attachment_open", { userId: user.id, file: savedInfo.file }).catch(() => { });
+        }
+      } else {
+        const blob = new Blob([generated.bytes], { type: generated.mimeType });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = generated.fileName;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      let createdCardId = null;
+      if (attachment && board && (action.attachToCard || action.createCard || action.cardId)) {
+        const token = `@[${attachment.name}](attachment:${attachment.id})`;
+        const targetId = action.cardId ? resolveCardRef(action.cardId) : (action.attachToCard ? selectedNodeId : null);
+        const targetNode = targetId
+          ? board.nodes.find(n => n.id === targetId && n.type !== "image" && !isRootNode(board, n.id))
+          : null;
+        if (targetNode) {
+          const existing = String(getNodeContent(targetNode) || "").trim();
+          setNodeContent(targetNode, existing ? `${existing}\n${token}` : token);
+          saveState();
+          render();
+        } else {
+          insertAiTextIntoActiveCanvas(`${action.title || attachment.name}\n${token}`);
+          createdCardId = selectedNodeId;
+        }
+      }
+
+      return {
+        createdCardId,
+        generatedDoc: savedInfo ? {
+          userId: user.id,
+          subDir,
+          file: savedInfo.file,
+          name: savedInfo.original_name || generated.fileName,
+          format: generated.format
+        } : null,
+        message: `Documento gerado: ${savedInfo?.original_name || generated.fileName}`
+      };
+    }
+
     default:
       throw new Error(`Ação não suportada: ${action.type}`);
   }
+}
+
+function ensureRequestedDocumentAction(userPrompt, proposal, cleanText) {
+  const promptStr = String(userPrompt || "");
+  const textStr = String(cleanText || "");
+  const hasFakeAttachmentLink = /@\[[^\]]+\]\(attachment:[^)]+\)/i.test(textStr);
+  const sanitizedText = hasFakeAttachmentLink
+    ? textStr.replace(/@\[[^\]]+\]\(attachment:[^)]+\)/gi, "").replace(/\n{3,}/g, "\n\n").trim()
+    : textStr;
+
+  const alreadyGeneratesDoc = Array.isArray(proposal?.actions) &&
+    proposal.actions.some(a => a?.type === "generate_document");
+  if (alreadyGeneratesDoc) {
+    return { proposal, cleanText: sanitizedText };
+  }
+
+  const formatRegex = /\b(pdf|xlsx|excel|planilha|pptx|ppt|powerpoint|slides?|apresenta[cç][aã]o|docx|word|csv|html|markdown)\b/i;
+  const intentRegex = /\b(cri[ae]r?|ger[ae]r?|fa[cç]a|fazer|mont[ae]r?|organiz[ae]r?|export[ae]r?|transform[ae]r?|me\s+d[eê]|mand[ae]|envi[ae]|quero|preciso|baix[ae]r?)\b/i;
+  const formatMatch = promptStr.match(formatRegex) || (hasFakeAttachmentLink ? textStr.match(formatRegex) : null);
+
+  if (!formatMatch || (!intentRegex.test(promptStr) && !hasFakeAttachmentLink)) {
+    return { proposal, cleanText: sanitizedText };
+  }
+
+  const format = normalizeDocumentFormat(formatMatch[1]);
+  const docAction = {
+    type: "generate_document",
+    format,
+    fromTaskCards: true
+  };
+
+  const nextProposal = proposal
+    ? { ...proposal, actions: [...proposal.actions, docAction] }
+    : {
+        summary: `Gerar documento ${format.toUpperCase()} da task`,
+        actions: [docAction],
+        status: "pending"
+      };
+
+  return { proposal: nextProposal, cleanText: sanitizedText };
 }
 
 function insertAiTextIntoActiveCanvas(text) {
@@ -14473,6 +14105,7 @@ function syncReminderRepeatPills() {
   if (taskReminderIntervalWrap) {
     taskReminderIntervalWrap.hidden = reminderModalRepeat !== "interval";
   }
+  clampReminderPopoverIntoViewport();
 }
 
 function syncIntervalPresetChips() {
@@ -14503,21 +14136,34 @@ function closeTaskReminderModal() {
   reminderModalTarget = { userId: null, taskId: null };
 }
 
+function clampReminderPopoverIntoViewport() {
+  if (!taskReminderPopover || taskReminderPopover.hidden) return;
+  const margin = 12;
+  const popWidth = taskReminderPopover.offsetWidth || Math.min(380, window.innerWidth - margin * 2);
+  const popHeight = taskReminderPopover.offsetHeight || 420;
+  const curLeft = parseFloat(taskReminderPopover.style.left) || margin;
+  const curTop = parseFloat(taskReminderPopover.style.top) || margin;
+  const maxLeft = Math.max(margin, window.innerWidth - popWidth - margin);
+  const maxTop = Math.max(margin, window.innerHeight - popHeight - margin);
+  taskReminderPopover.style.left = `${Math.round(clamp(curLeft, margin, maxLeft))}px`;
+  taskReminderPopover.style.top = `${Math.round(clamp(curTop, margin, maxTop))}px`;
+}
+
 function positionReminderPopover(anchorEl) {
   if (!taskReminderPopover) return;
-  const popWidth = 318;
-  const popHeight = 330;
+  const margin = 12;
+  const popWidth = taskReminderPopover.offsetWidth || Math.min(380, window.innerWidth - margin * 2);
+  const popHeight = taskReminderPopover.offsetHeight || 420;
   const rect = anchorEl?.getBoundingClientRect?.();
   let left = rect ? rect.right + 10 : Math.round((window.innerWidth - popWidth) / 2);
   let top = rect ? rect.top - 12 : Math.round((window.innerHeight - popHeight) / 2);
-  if (left + popWidth > window.innerWidth - 12) {
-    left = Math.max(12, (rect ? rect.left - popWidth - 10 : window.innerWidth - popWidth - 12));
+  if (left + popWidth > window.innerWidth - margin) {
+    left = rect ? rect.left - popWidth - 10 : window.innerWidth - popWidth - margin;
   }
-  if (top + popHeight > window.innerHeight - 12) {
-    top = Math.max(12, window.innerHeight - popHeight - 12);
-  }
-  taskReminderPopover.style.left = `${Math.max(12, Math.round(left))}px`;
-  taskReminderPopover.style.top = `${Math.max(12, Math.round(top))}px`;
+  const maxLeft = Math.max(margin, window.innerWidth - popWidth - margin);
+  const maxTop = Math.max(margin, window.innerHeight - popHeight - margin);
+  taskReminderPopover.style.left = `${Math.round(clamp(left, margin, maxLeft))}px`;
+  taskReminderPopover.style.top = `${Math.round(clamp(top, margin, maxTop))}px`;
 }
 
 function openTaskReminderModal(userId, taskId, anchorEl = null) {
@@ -14551,15 +14197,37 @@ function openTaskReminderModal(userId, taskId, anchorEl = null) {
     taskReminderDeleteButton.hidden = !existing;
   }
 
-  positionReminderPopover(anchorEl);
   taskReminderPopover.hidden = false;
+  positionReminderPopover(anchorEl);
+}
+
+function openReminderTask(userId, taskId) {
+  if (userId) state.activeUserId = userId;
+  const u = state.users.find(x => x.id === userId);
+  if (u && taskId) u.activeTaskId = taskId;
+  saveState();
+  render();
+}
+
+function snoozeReminderTask(userId, taskId, fallbackReminder = null) {
+  const u = state.users.find(x => x.id === userId);
+  const t = u?.tasks?.find(x => x.id === taskId);
+  if (!t) return;
+  const snoozedDt = formatLocalDateTimeInput(new Date(Date.now() + 10 * 60 * 1000));
+  t.reminder = normalizeReminder({
+    ...(fallbackReminder || t.reminder || {}),
+    enabled: true,
+    dateTime: snoozedDt,
+    lastTriggeredFor: null
+  });
+  saveState();
+  renderUserTasks();
 }
 
 async function showInAppReminderAlert({ user, task, reminder }) {
   setAiIconMood("alert", { durationMs: 6000 });
-  if (!reminderAlertStack) return;
   const isAlarm = reminder.mode === "alarm";
-  const alertId = `alert-${task.id}-${Date.now()}`;
+  const alertId = `alert-${user?.id || "default"}-${task.id}`;
 
   if (isAlarm) {
     alarmSoundPlayer.startAlarm(alertId);
@@ -14575,6 +14243,7 @@ async function showInAppReminderAlert({ user, task, reminder }) {
   if (typeof invoke === "function") {
     try {
       const overlayOpened = await invoke("show_reminder_overlay", {
+        alertId,
         title: task.title || "Task",
         subtitle,
         isAlarm,
@@ -14582,15 +14251,17 @@ async function showInAppReminderAlert({ user, task, reminder }) {
         taskId: task?.id || null
       });
       if (overlayOpened) {
-        reminderAlertStack.innerHTML = "";
         return;
       }
     } catch (_) { }
   }
 
   reminderAlertStack.innerHTML = "";
+  if (!reminderAlertStack) return;
+
   const card = document.createElement("div");
   card.className = `reminder-alert-card${isAlarm ? " is-alarm" : ""}`;
+  card.dataset.alertId = alertId;
 
   card.innerHTML = `
     <span class="reminder-alert-icon" aria-hidden="true">${icons.bell}</span>
@@ -14609,38 +14280,19 @@ async function showInAppReminderAlert({ user, task, reminder }) {
     alarmSoundPlayer.stopAlarm(alertId);
     card.classList.add("is-closing");
     setTimeout(() => card.remove(), 180);
-    if (typeof invoke === "function") {
-      invoke("close_reminder_overlay").catch(() => { });
-    }
   };
 
   card.addEventListener("pointerdown", ev => ev.stopPropagation());
 
   card.querySelector('[data-action="open"]').addEventListener("click", ev => {
     ev.stopPropagation();
-    if (user?.id) state.activeUserId = user.id;
-    const u = state.users.find(x => x.id === user?.id);
-    if (u && task?.id) u.activeTaskId = task.id;
-    saveState();
-    render();
+    openReminderTask(user?.id, task?.id);
     dismiss();
   });
 
   card.querySelector('[data-action="snooze"]').addEventListener("click", ev => {
     ev.stopPropagation();
-    const u = state.users.find(x => x.id === user?.id);
-    const t = u?.tasks?.find(x => x.id === task?.id);
-    if (t) {
-      const snoozedDt = formatLocalDateTimeInput(new Date(Date.now() + 10 * 60 * 1000));
-      t.reminder = normalizeReminder({
-        ...reminder,
-        enabled: true,
-        dateTime: snoozedDt,
-        lastTriggeredFor: null
-      });
-      saveState();
-      renderUserTasks();
-    }
+    snoozeReminderTask(user?.id, task?.id, reminder);
     dismiss();
   });
 
@@ -14765,16 +14417,25 @@ if (taskReminderPopover && taskReminderForm) {
   });
 }
 
+let reminderOverlayQueue = Promise.resolve();
+
 const taskReminderService = new TaskReminderService({
   getState: () => state,
   onStateMutated: () => {
     saveState();
     renderUserTasks();
   },
-  onTrigger: item => showInAppReminderAlert(item),
+  onTrigger: item => {
+    reminderOverlayQueue = reminderOverlayQueue
+      .then(() => showInAppReminderAlert(item))
+      .catch(() => { });
+  },
   invokeFn: typeof invoke === "function" ? invoke : null,
   pollIntervalMs: 5000
 });
+if (typeof invoke === "function") {
+  invoke("close_reminder_overlay", { alertId: null }).catch(() => { });
+}
 taskReminderService.start();
 
 if (window.__TAURI__?.event?.listen) {
@@ -14784,15 +14445,30 @@ if (window.__TAURI__?.event?.listen) {
   window.__TAURI__.event.listen("open-floating-ai-chat", () => {
     window.openFloatingAiChatOnly?.();
   });
+  window.__TAURI__.event.listen("reminder-overlay-closed", () => {
+    alarmSoundPlayer.stopAll();
+  }).catch(() => { });
   window.__TAURI__.event.listen("reminder-overlay-action", ev => {
     const payload = ev?.payload || {};
     const action = payload.action;
+    const alertId = payload.alertId || "";
     const userId = payload.userId;
     const taskId = payload.taskId;
 
-    alarmSoundPlayer.stopAll();
+    if (alertId) {
+      alarmSoundPlayer.stopAlarm(alertId);
+    }
+    if (payload.hasActiveAlarms === false || (!alertId && payload.hasActiveAlarms === undefined)) {
+      alarmSoundPlayer.stopAll();
+    }
     if (reminderAlertStack) {
-      reminderAlertStack.innerHTML = "";
+      if (alertId) {
+        const matchingCard = Array.from(reminderAlertStack.children)
+          .find(el => el.dataset?.alertId === alertId);
+        matchingCard?.remove();
+      } else {
+        reminderAlertStack.innerHTML = "";
+      }
     }
 
     if (action === "open" && userId && taskId) {

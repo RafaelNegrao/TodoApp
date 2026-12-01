@@ -1,16 +1,8 @@
+import { tokenizeNormalized } from "../utils/common.js";
 import { buildAppContextSnapshot, promptReferencesCrossTask } from "../aiAppAgent.js";
 import { PromptModuleRegistry } from "./tokenOptimizer.js";
 
-function normalizeTokens(text) {
-  return String(text || "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\[\[table:[^\]]+\]\]|!\[(video|audio|image)\]\([^)]+\)|@\[[^\]]+\]\(attachment:[^)]+\)/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter(w => w.length >= 3);
-}
+const normalizeTokens = text => tokenizeNormalized(text, { stripCardTokens: true });
 
 function jaccardSimilarity(tokensA, tokensB) {
   if (!tokensA.length || !tokensB.length) return 0;
@@ -132,36 +124,11 @@ export class WorkspaceContextService {
     this.workspaceVersion += 1;
   }
 
-  setScopeMode(mode) {
-    if (mode === "auto" || mode === "active" || mode === "all" || mode === "custom") {
-      this.scope.mode = mode;
-    }
-  }
-
   toggleTaskInScope(taskId) {
     if (!taskId) return;
-    if (this.scope.taskIds.has(taskId)) {
-      this.scope.taskIds.delete(taskId);
-    } else {
-      this.scope.taskIds.add(taskId);
-    }
+    if (this.scope.taskIds.has(taskId)) this.scope.taskIds.delete(taskId);
+    else this.scope.taskIds.add(taskId);
     this.scope.mode = this.scope.taskIds.size > 0 || this.scope.nodeIds.size > 0 ? "custom" : "auto";
-  }
-
-  toggleNodeInScope(nodeId) {
-    if (!nodeId) return;
-    if (this.scope.nodeIds.has(nodeId)) {
-      this.scope.nodeIds.delete(nodeId);
-    } else {
-      this.scope.nodeIds.add(nodeId);
-    }
-    this.scope.mode = this.scope.taskIds.size > 0 || this.scope.nodeIds.size > 0 ? "custom" : "auto";
-  }
-
-  clearCustomScope() {
-    this.scope.taskIds.clear();
-    this.scope.nodeIds.clear();
-    this.scope.mode = "auto";
   }
 
   detectRelevantTaskIds(state, userPrompt) {

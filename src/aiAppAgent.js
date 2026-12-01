@@ -1,14 +1,4 @@
-// Agente de controle total do TODOCompanion para o AI Chat.
-// Extrai propostas de acoes estruturadas da resposta da IA, gera descricoes
-// legiveis para o cartao de permissao e executa as operacoes somente apos
-// aprovacao explicita do usuario.
-
 import { decodeTableData } from "./cardTable.js";
-
-export const AI_ACTIONS_OPEN_TAG = "[[APP_ACTIONS]]";
-export const AI_ACTIONS_CLOSE_TAG = "[[/APP_ACTIONS]]";
-export const AI_QUESTIONS_OPEN_TAG = "[[APP_QUESTIONS]]";
-export const AI_QUESTIONS_CLOSE_TAG = "[[/APP_QUESTIONS]]";
 
 function tryParseBalancedJson(rawJson) {
   const cleaned = String(rawJson || "")
@@ -61,28 +51,26 @@ function tryParseBalancedJson(rawJson) {
   }
 }
 
-export function extractAiActionProposal(rawText) {
+function extractTaggedBlock(rawText, tagName) {
   const source = String(rawText || "");
-  const openMatch = source.match(/\[\[?\s*APP_ACTIONS\s*\]\]?/i);
+  const openRe = new RegExp(`\\[\\[?\\s*${tagName}\\s*\\]\\]?`, "i");
+  const openMatch = source.match(openRe);
   if (!openMatch || openMatch.index === undefined) {
-    return { cleanText: source.trim(), proposal: null };
+    return { source, cleanText: source.trim(), jsonStr: null };
   }
-
   const startIdx = openMatch.index;
-  const contentStart = startIdx + openMatch[0].length;
-  const afterOpen = source.slice(contentStart);
-  const closeMatch = afterOpen.match(/\[\[?\s*\/\s*APP_ACTIONS\s*\]\]?/i);
+  const afterOpen = source.slice(startIdx + openMatch[0].length);
+  const closeRe = new RegExp(`\\[\\[?\\s*\\/\\s*${tagName}\\s*\\]\\]?`, "i");
+  const closeMatch = afterOpen.match(closeRe);
+  const jsonStr = closeMatch?.index !== undefined ? afterOpen.slice(0, closeMatch.index) : afterOpen;
+  const afterClose = closeMatch?.index !== undefined ? afterOpen.slice(closeMatch.index + closeMatch[0].length) : "";
+  const cleanText = `${source.slice(0, startIdx)}\n${afterClose}`.replace(/\n{3,}/g, "\n\n").trim();
+  return { source, cleanText, jsonStr };
+}
 
-  const jsonStr = closeMatch && closeMatch.index !== undefined
-    ? afterOpen.slice(0, closeMatch.index)
-    : afterOpen;
-  const afterClose = closeMatch && closeMatch.index !== undefined
-    ? afterOpen.slice(closeMatch.index + closeMatch[0].length)
-    : "";
-
-  const cleanText = `${source.slice(0, startIdx)}\n${afterClose}`
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+export function extractAiActionProposal(rawText) {
+  const { source, cleanText, jsonStr } = extractTaggedBlock(rawText, "APP_ACTIONS");
+  if (jsonStr === null) return { cleanText, proposal: null };
 
   const parsed = tryParseBalancedJson(jsonStr);
   const actions = Array.isArray(parsed?.actions)
@@ -102,27 +90,8 @@ export function extractAiActionProposal(rawText) {
 }
 
 export function extractAiQuestions(rawText) {
-  const source = String(rawText || "");
-  const openMatch = source.match(/\[\[?\s*APP_QUESTIONS\s*\]\]?/i);
-  if (!openMatch || openMatch.index === undefined) {
-    return { cleanText: source.trim(), questionSet: null };
-  }
-
-  const startIdx = openMatch.index;
-  const contentStart = startIdx + openMatch[0].length;
-  const afterOpen = source.slice(contentStart);
-  const closeMatch = afterOpen.match(/\[\[?\s*\/\s*APP_QUESTIONS\s*\]\]?/i);
-
-  const jsonStr = closeMatch && closeMatch.index !== undefined
-    ? afterOpen.slice(0, closeMatch.index)
-    : afterOpen;
-  const afterClose = closeMatch && closeMatch.index !== undefined
-    ? afterOpen.slice(closeMatch.index + closeMatch[0].length)
-    : "";
-
-  const cleanText = `${source.slice(0, startIdx)}\n${afterClose}`
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const { source, cleanText, jsonStr } = extractTaggedBlock(rawText, "APP_QUESTIONS");
+  if (jsonStr === null) return { cleanText, questionSet: null };
 
   try {
     const parsed = tryParseBalancedJson(jsonStr);
@@ -316,6 +285,11 @@ export function describeAiAction(action) {
       return "Alterar configurações do aplicativo";
     case "save_memory":
       return `Salvar memória do projeto: "${String(action.content || "").slice(0, 48)}"`;
+    case "generate_document": {
+      const fmt = String(action.format || "pdf").toUpperCase();
+      const name = action.fileName || action.title || "documento";
+      return `Gerar documento ${fmt}: "${String(name).slice(0, 48)}"`;
+    }
     default:
       return `Executar ${action.type}`;
   }
@@ -415,7 +389,7 @@ export function collectRelevantAppAttachments(state, userPrompt = "", selectedNo
   return result;
 }
 
-export function promptNeedsWorkspaceContext(userPrompt = "") {
+function promptNeedsWorkspaceContext(userPrompt = "") {
   const text = String(userPrompt || "").trim();
   if (!text) return false;
   return /\b(card|cards|bloco|blocos|task|tasks|tarefa|tarefas|projeto|projetos|user|users|usu[aá]rio|usu[aá]rios|cliente|clientes|canva|canvas|quadro|mapa|fluxo|fluxograma|diagrama|flowchart|repliqu[ea]|replicar|mont[ea]|desenh[ea]|tabela|tabelas|checklist|todo|cri[ea]|adicion[ea]|insir[ao]|coloc[ao]|edit[ea]|atualiz[ea]|alter[ea]|mud[ea]|exclu[ia]|delet[ea]|remov[ea]|apag[ue]|conect[ea]|ligu[ea]|desconect[ea]|organiz[ea]|centraliz[ea]|foqu[ea]|mostr[ea]|indiqu[ea]|navegu[ea]|duplic|inconsist|atrasad|prazo|status|prioridade|criticidade|anexo|anexos|arquivo|arquivos|mem[oó]ria|lembr[ea]|configura|settings|tema|fonte|filtro|tradutor|resum[ao] d[oa]|o que tem|quais s[aã]o)\b/i.test(
@@ -614,7 +588,7 @@ function actionReferencesPlaceholder(action, token) {
   return Object.values(action).some(val => val === token);
 }
 
-export function buildActionDependencyMap(actions) {
+function buildActionDependencyMap(actions) {
   const list = Array.isArray(actions) ? actions : [];
   const deps = list.map(() => []);
   let lastTaskCreatorIdx = -1;

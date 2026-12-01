@@ -14,7 +14,7 @@ test("Help now starts an immediate capture while an automatic analysis is runnin
   const previousWindow = globalThis.window;
   globalThis.window = {
     setInterval: () => 1,
-    clearInterval: () => {}
+    clearInterval: () => { }
   };
 
   const automaticReply = deferred();
@@ -52,7 +52,7 @@ test("Help now starts an immediate capture while an automatic analysis is runnin
   }
 });
 
-test("live translation polls audio every 2.5 seconds by default", async () => {
+test("live translation polls audio every 9 seconds by default", async () => {
   const previousWindow = globalThis.window;
   let intervalMs;
   globalThis.window = {
@@ -60,7 +60,7 @@ test("live translation polls audio every 2.5 seconds by default", async () => {
       intervalMs = delay;
       return 1;
     },
-    clearInterval: () => {}
+    clearInterval: () => { }
   };
   const controller = new LiveEnglishCoachController({
     invoke: command => command === "ai_audio_capture_start" ? Promise.resolve() : Promise.resolve(null)
@@ -68,7 +68,7 @@ test("live translation polls audio every 2.5 seconds by default", async () => {
 
   try {
     await controller.start();
-    assert.equal(intervalMs, 2500);
+    assert.equal(intervalMs, 9000);
     await controller.stop();
   } finally {
     controller.active = false;
