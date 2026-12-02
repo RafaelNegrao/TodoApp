@@ -2985,6 +2985,21 @@ fn compose_modular_chat_system_prompt(
         );
     }
 
+    if has_mod("documents") {
+        has_action_module = true;
+        sections.push(
+            "DOCUMENT GENERATION (PDF, EXCEL/XLSX, POWERPOINT/PPTX, WORD/DOCX, MD, CSV, HTML, TXT):\n\
+             - YOU HAVE NATIVE ACCESS to generate real files (PDF, Excel/XLSX, PowerPoint/PPTX, Word/DOCX, CSV, HTML, Markdown) directly in chat via `generate_document` inside [[APP_ACTIONS]]. NEVER say you cannot generate PDFs or documents.\n\
+             - NEVER print fake links like `@[name](attachment:...)` in plain text; write a short, natural confirmation and emit `generate_document` in [[APP_ACTIONS]].\n\
+             - When generating from the active task's cards/flow, set `\"fromTaskCards\":true` (and optionally pass curated `flow`, `sections`, `slides`, or `sheets` organized from the task's cards in LIVE APP STATE).\n\
+             - Schemas:\n\
+               * {\"type\":\"generate_document\",\"format\":\"pdf\",\"fileName\":\"fluxo-task.pdf\",\"title\":\"...\",\"subtitle\":\"...\",\"fromTaskCards\":true,\"flow\":[{\"title\":\"Etapa 1\",\"description\":\"...\",\"color\":\"blue\",\"next\":[\"Etapa 2\"]}],\"sections\":[{\"heading\":\"...\",\"body\":\"...\",\"bullets\":[\"...\"]}]}\n\
+               * {\"type\":\"generate_document\",\"format\":\"xlsx\",\"fileName\":\"planilha.xlsx\",\"title\":\"...\",\"sheets\":[{\"name\":\"Dados\",\"headers\":[\"Item\",\"Valor\"],\"rows\":[[\"A\",100],[\"Total\",\"=SUM(B2:B2)\"]]}]}\n\
+               * {\"type\":\"generate_document\",\"format\":\"pptx\",\"fileName\":\"apresentacao.pptx\",\"title\":\"...\",\"slides\":[{\"title\":\"Capa\",\"subtitle\":\"...\",\"isCover\":true},{\"title\":\"Slide 2\",\"bullets\":[\"...\"]}]}\n\
+               * {\"type\":\"generate_document\",\"format\":\"docx\",\"fileName\":\"relatorio.docx\",\"title\":\"...\",\"sections\":[{\"heading\":\"...\",\"body\":\"...\",\"bullets\":[\"...\"]}]}",
+        );
+    }
+
     if has_mod("memory") {
         has_action_module = true;
         sections.push(

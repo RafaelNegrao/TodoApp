@@ -330,6 +330,7 @@ export function collectRelevantAppAttachments(state, userPrompt = "", selectedNo
     });
   };
 
+  const isDocGenerationIntent = /\b(cri[ae]r?|ger[ae]r?|fa[cç]a|fazer|mont[ae]r?|organiz[ae]r?|export[ae]r?|transform[ae]r?|me\s+d[eê]|baix[ae]r?)\b.*\b(pdf|xlsx|excel|planilha|pptx|ppt|powerpoint|slides?|apresenta[cç][aã]o|docx|word|csv|html|markdown|documento|relat[oó]rio)\b/i.test(promptLower);
   const mentionsAttachmentsOrCard = /\b(anexo|anexos|arquivo|arquivos|pdf|audio|áudio|video|vídeo|gravação|gravacao|gravações|gravacoes|reunião|reuniao|imagem|imagens|foto|fotos|planilha|documento|documentos|relatório|relatorio|csv|txt|attachment|attachments|file|files|recording|meeting|transcrev|analis[ae]|resum[ao]|esse card|este card|card selecionado)\b/i.test(promptLower);
   const allowCrossTask = promptReferencesCrossTask(promptLower);
 
@@ -378,8 +379,8 @@ export function collectRelevantAppAttachments(state, userPrompt = "", selectedNo
     }
   }
 
-  // 3. Se o usuario perguntar de forma geral sobre anexos/arquivos/midia, inclui o mais recente da task ativa
-  if (activeUser && activeTask && mentionsAttachmentsOrCard && result.length === 0) {
+  // 3. Se o usuario perguntar de forma geral sobre anexos/arquivos/midia (e NAO estiver pedindo para gerar um novo doc), inclui o mais recente da task ativa
+  if (activeUser && activeTask && mentionsAttachmentsOrCard && !isDocGenerationIntent && result.length === 0) {
     const sorted = [...(activeTask.attachments || [])].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
     if (sorted[0]) {
       pushRef(activeUser.id, sorted[0]);
@@ -392,7 +393,7 @@ export function collectRelevantAppAttachments(state, userPrompt = "", selectedNo
 function promptNeedsWorkspaceContext(userPrompt = "") {
   const text = String(userPrompt || "").trim();
   if (!text) return false;
-  return /\b(card|cards|bloco|blocos|task|tasks|tarefa|tarefas|projeto|projetos|user|users|usu[aá]rio|usu[aá]rios|cliente|clientes|canva|canvas|quadro|mapa|fluxo|fluxograma|diagrama|flowchart|repliqu[ea]|replicar|mont[ea]|desenh[ea]|tabela|tabelas|checklist|todo|cri[ea]|adicion[ea]|insir[ao]|coloc[ao]|edit[ea]|atualiz[ea]|alter[ea]|mud[ea]|exclu[ia]|delet[ea]|remov[ea]|apag[ue]|conect[ea]|ligu[ea]|desconect[ea]|organiz[ea]|centraliz[ea]|foqu[ea]|mostr[ea]|indiqu[ea]|navegu[ea]|duplic|inconsist|atrasad|prazo|status|prioridade|criticidade|anexo|anexos|arquivo|arquivos|mem[oó]ria|lembr[ea]|configura|settings|tema|fonte|filtro|tradutor|resum[ao] d[oa]|o que tem|quais s[aã]o)\b/i.test(
+  return /\b(card|cards|bloco|blocos|task|tasks|tarefa|tarefas|projeto|projetos|user|users|usu[aá]rio|usu[aá]rios|cliente|clientes|canva|canvas|quadro|mapa|fluxo|fluxograma|diagrama|flowchart|repliqu[ea]|replicar|mont[ea]|desenh[ea]|tabela|tabelas|checklist|todo|cri[ea]r?|ger[ae]r?|export[ae]r?|pdf|xlsx|excel|planilha|pptx|ppt|powerpoint|slides?|apresenta[cç][aã]o|docx|word|documento|documentos|relat[oó]rio|csv|markdown|html|adicion[ea]|insir[ao]|coloc[ao]|edit[ea]|atualiz[ea]|alter[ea]|mud[ea]|exclu[ia]|delet[ea]|remov[ea]|apag[ue]|conect[ea]|ligu[ea]|desconect[ea]|organiz[ea]|centraliz[ea]|foqu[ea]|mostr[ea]|indiqu[ea]|navegu[ea]|duplic|inconsist|atrasad|prazo|status|prioridade|criticidade|anexo|anexos|arquivo|arquivos|mem[oó]ria|lembr[ea]|configura|settings|tema|fonte|filtro|tradutor|resum[ao] d[oa]|o que tem|quais s[aã]o)\b/i.test(
     text
   );
 }
@@ -709,7 +710,11 @@ export async function executeAiActionPlan(actions, api) {
         const outcome = await api.runAction(action, ctx);
         outcomes[idx] = outcome || {};
         const message = outcome?.message || describeAiAction(action);
-        results[idx] = { ok: true, message };
+        results[idx] = {
+          ok: true,
+          message,
+          ...(outcome?.generatedDoc ? { generatedDoc: outcome.generatedDoc } : {})
+        };
         api.onStepUpdate?.({ index: idx, status: "done", message, action });
       } catch (err) {
         const message = `${describeAiAction(action)}: ${String(err?.message || err)}`;

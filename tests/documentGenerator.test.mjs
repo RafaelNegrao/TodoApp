@@ -177,6 +177,40 @@ test("TaskDocumentExtractor strips HTML tags, markdown markers, token counts, ro
   assert.equal(doc.sections.length, 0);
 });
 
+test("PdfDocumentBuilder renders real 2D Landscape A4 diagram with branching links from canvas", () => {
+  const service = new DocumentGeneratorService();
+  const taskContext = {
+    user: { id: "u1", name: "Rafael" },
+    task: { id: "t-flow", title: "Manutenção", status: "ongoing", priority: "normal" },
+    board: {
+      title: "Manutenção",
+      nodes: [
+        { id: "root", title: "Nova task", x: 0, y: 0, w: 384, h: 96 },
+        { id: "n1", title: "spart part?", x: 450, y: 300, w: 384, h: 192, status: "ongoing" },
+        { id: "n2", title: "Is it avail in our stock?", x: 900, y: 300, w: 384, h: 192, status: "ongoing" },
+        { id: "n3", title: "to shop", x: 1350, y: 60, w: 384, h: 192, status: "ongoing" },
+        { id: "n4", title: "ALT solution (yes)", x: 1350, y: 540, w: 384, h: 192, status: "ongoing" },
+        { id: "n5", title: "Compile file", x: 2250, y: 0, w: 384, h: 192, status: "complete", color: "emerald" }
+      ],
+      links: [
+        { from: "root", to: "n1", fromPort: "bottom", toPort: "in" },
+        { from: "n1", to: "n2", fromPort: "out", toPort: "in" },
+        { from: "n2", to: "n3", fromPort: "out", toPort: "in" },
+        { from: "n2", to: "n4", fromPort: "bottom", toPort: "top" },
+        { from: "n3", to: "n5", fromPort: "out", toPort: "in" }
+      ]
+    }
+  };
+
+  const pdf = service.generate({ format: "pdf", fromTaskCards: true }, taskContext);
+  const ascii = bytesToAscii(pdf.bytes);
+  // Page 1 must be Landscape A4 (841.89 x 595.28)
+  assert.ok(ascii.includes("/MediaBox [0 0 841.89 595.28]"));
+  // Page 2 must be Portrait A4 (595.28 x 841.89) with branch details
+  assert.ok(ascii.includes("/MediaBox [0 0 595.28 841.89]"));
+  assert.ok(ascii.includes("Ramifica para: to shop || ALT solution \\(yes\\)"));
+});
+
 test("PromptModuleRegistry activates DOCUMENTS module for PDF, Excel, PPTX, Word requests", () => {
   const registry = new PromptModuleRegistry();
   const modsPdf = registry.detectModules({ userPrompt: "organize essa task em um fluxo em pdf" });

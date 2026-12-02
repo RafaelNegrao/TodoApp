@@ -11958,6 +11958,10 @@ function initAiTranslatorPanel() {
 
       if (isModel && msg.proposal && Array.isArray(msg.proposal.actions) && msg.proposal.actions.length > 0) {
         const proposal = msg.proposal;
+        const hasDocAction = proposal.actions.some(a => a?.type === "generate_document");
+        const isDocOnlyProposal =
+          hasDocAction &&
+          proposal.actions.every(a => ["generate_document", "select_task", "select_user"].includes(a?.type));
         const cardEl = document.createElement("div");
         cardEl.className = `ai-action-card status-${proposal.status || "pending"}`;
 
@@ -12082,6 +12086,7 @@ function initAiTranslatorPanel() {
 
           let completedCount = 0;
           const createdChainIds = new Set();
+          const collectedDocs = [];
           const results = await executeAiActionPlan(proposal.actions, {
             onStepUpdate: ({ index, status, message }) => {
               proposal.stepStates[index] = status;
@@ -12100,15 +12105,22 @@ function initAiTranslatorPanel() {
               }
             },
             runAction: async (action, ctx) => {
-              await new Promise(resolve => setTimeout(resolve, 180));
+              if (!isDocOnlyProposal) {
+                await new Promise(resolve => setTimeout(resolve, 180));
+              }
               const out = await runSingleAiAppAction(action, ctx);
+              if (out?.generatedDoc) {
+                collectedDocs.push(out.generatedDoc);
+              }
               if (out?.createdCardId) {
                 if (out.parentCardId) createdChainIds.add(out.parentCardId);
                 createdChainIds.add(out.createdCardId);
                 triggerAiCardBirthHighlight(out.createdCardId);
                 focusNodesChainAnimated([...createdChainIds], { maxZoom: 1.06, padding: 88, durationMs: 440 });
               }
-              await new Promise(resolve => setTimeout(resolve, 160));
+              if (!isDocOnlyProposal) {
+                await new Promise(resolve => setTimeout(resolve, 160));
+              }
               return out;
             }
           });
@@ -12119,7 +12131,9 @@ function initAiTranslatorPanel() {
 
           proposal.status = "approved";
           proposal.results = results;
-          const generatedDocs = results.map(r => r?.generatedDoc).filter(Boolean);
+          const generatedDocs = collectedDocs.length > 0
+            ? collectedDocs
+            : results.map(r => r?.generatedDoc).filter(Boolean);
           if (generatedDocs.length > 0) {
             msg.generatedDocs = generatedDocs;
           }
@@ -12132,7 +12146,9 @@ function initAiTranslatorPanel() {
             detail: `${okCount}/${results.length} ações executadas`
           });
           saveChatSessions();
-          await new Promise(resolve => setTimeout(resolve, 220));
+          if (!isDocOnlyProposal) {
+            await new Promise(resolve => setTimeout(resolve, 220));
+          }
           renderChatMessages();
         };
 
@@ -12208,8 +12224,10 @@ function initAiTranslatorPanel() {
           }
         }
 
-        row.appendChild(cardEl);
-        revealTargets.push(cardEl);
+        if (!isDocOnlyProposal) {
+          row.appendChild(cardEl);
+          revealTargets.push(cardEl);
+        }
       }
 
       const messageDocs = Array.isArray(msg.generatedDocs) && msg.generatedDocs.length > 0
@@ -12219,35 +12237,54 @@ function initAiTranslatorPanel() {
         const chatDocsWrap = document.createElement("div");
         chatDocsWrap.className = "ai-chat-generated-docs";
         messageDocs.forEach(docInfo => {
+          const fmt = String(docInfo.format || "doc").toLowerCase();
+          const meta = getGeneratedDocVisualMeta(fmt);
+          const rawName = String(docInfo.name || "documento");
+          const displayTitle = rawName.replace(/\.(pdf|xlsx|xls|pptx|ppt|docx|doc|md|csv|html|txt|json)$/i, "") || rawName;
+
           const docCard = document.createElement("div");
-          docCard.className = "ai-generated-doc-row";
-
-          const badge = document.createElement("span");
-          badge.className = "ai-generated-doc-badge";
-          badge.textContent = String(docInfo.format || "DOC").toUpperCase();
-
-          const nameEl = document.createElement("span");
-          nameEl.className = "ai-generated-doc-name";
-          nameEl.textContent = docInfo.name || "documento";
-          nameEl.title = docInfo.name || "";
-
-          const openBtn = document.createElement("button");
-          openBtn.type = "button";
-          openBtn.className = "ai-generated-doc-btn primary";
-          openBtn.textContent = "Abrir";
-          openBtn.addEventListener("click", () => {
+          docCard.className = "ai-chat-doc-card";
+          docCard.setAttribute("role", "button");
+          docCard.tabIndex = 0;
+          docCard.title = `Abrir ${rawName}`;
+          const openDoc = () => {
             invoke?.("attachment_open", { userId: docInfo.userId, file: docInfo.file }).catch(() => { });
+          };
+          docCard.addEventListener("click", openDoc);
+          docCard.addEventListener("keydown", ev => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              openDoc();
+            }
           });
+
+          const iconWrap = document.createElement("span");
+          iconWrap.className = `ai-chat-doc-icon is-${meta.variant}`;
+          iconWrap.setAttribute("aria-hidden", "true");
+          iconWrap.innerHTML = meta.svg;
+
+          const copy = document.createElement("div");
+          copy.className = "ai-chat-doc-copy";
+          const titleEl = document.createElement("span");
+          titleEl.className = "ai-chat-doc-title";
+          titleEl.textContent = displayTitle;
+          const subEl = document.createElement("span");
+          subEl.className = "ai-chat-doc-subtitle";
+          subEl.textContent = `${meta.category} · ${fmt.toUpperCase()}`;
+          copy.append(titleEl, subEl);
 
           const folderBtn = document.createElement("button");
           folderBtn.type = "button";
-          folderBtn.className = "ai-generated-doc-btn";
-          folderBtn.textContent = "Pasta";
-          folderBtn.addEventListener("click", () => {
+          folderBtn.className = "ai-chat-doc-folder-btn";
+          folderBtn.title = "Abrir pasta";
+          folderBtn.setAttribute("aria-label", "Abrir pasta");
+          folderBtn.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>`;
+          folderBtn.addEventListener("click", ev => {
+            ev.stopPropagation();
             invoke?.("attachment_open_folder", { userId: docInfo.userId, subDir: docInfo.subDir }).catch(() => { });
           });
 
-          docCard.append(badge, nameEl, openBtn, folderBtn);
+          docCard.append(iconWrap, copy, folderBtn);
           chatDocsWrap.appendChild(docCard);
         });
         row.appendChild(chatDocsWrap);
@@ -13913,23 +13950,21 @@ async function runSingleAiAppAction(action, ctx) {
       const user = activeUser();
       const task = activeMainTask();
       const board = activeBoard();
-      if (!user || !task) throw new Error("Nenhuma task ativa para salvar o documento.");
+      const storageUserId = user?.id || "global";
 
       const generated = sharedDocumentGenerator.generate(action, { user, task, board });
-      const subDir = `task${task.number}/anexos`;
+      const subDir = "chat_docs";
       let savedInfo = null;
-      let attachment = null;
 
       if (typeof invoke === "function") {
         savedInfo = await invoke("attachment_save_from_bytes", {
-          userId: user.id,
+          userId: storageUserId,
           subDir,
           fileName: generated.fileName,
           bytes: Array.from(generated.bytes)
         });
-        attachment = pushAttachment(task, savedInfo, generated.mimeType);
         if (action.openFile === true) {
-          invoke("attachment_open", { userId: user.id, file: savedInfo.file }).catch(() => { });
+          invoke("attachment_open", { userId: storageUserId, file: savedInfo.file }).catch(() => { });
         }
       } else {
         const blob = new Blob([generated.bytes], { type: generated.mimeType });
@@ -13941,28 +13976,9 @@ async function runSingleAiAppAction(action, ctx) {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
-      let createdCardId = null;
-      if (attachment && board && (action.attachToCard || action.createCard || action.cardId)) {
-        const token = `@[${attachment.name}](attachment:${attachment.id})`;
-        const targetId = action.cardId ? resolveCardRef(action.cardId) : (action.attachToCard ? selectedNodeId : null);
-        const targetNode = targetId
-          ? board.nodes.find(n => n.id === targetId && n.type !== "image" && !isRootNode(board, n.id))
-          : null;
-        if (targetNode) {
-          const existing = String(getNodeContent(targetNode) || "").trim();
-          setNodeContent(targetNode, existing ? `${existing}\n${token}` : token);
-          saveState();
-          render();
-        } else {
-          insertAiTextIntoActiveCanvas(`${action.title || attachment.name}\n${token}`);
-          createdCardId = selectedNodeId;
-        }
-      }
-
       return {
-        createdCardId,
         generatedDoc: savedInfo ? {
-          userId: user.id,
+          userId: storageUserId,
           subDir,
           file: savedInfo.file,
           name: savedInfo.original_name || generated.fileName,
@@ -13975,6 +13991,43 @@ async function runSingleAiAppAction(action, ctx) {
     default:
       throw new Error(`Ação não suportada: ${action.type}`);
   }
+}
+
+function getGeneratedDocVisualMeta(format) {
+  const fmt = String(format || "").toLowerCase();
+  if (fmt === "xlsx" || fmt === "xls" || fmt === "csv") {
+    return {
+      category: "Planilha",
+      variant: "sheet",
+      svg: `<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.25" y="2.25" width="13.5" height="13.5" rx="2"/><path d="M2.25 6.75h13.5M2.25 11.25h13.5M7 6.75v9"/></svg>`
+    };
+  }
+  if (fmt === "pdf") {
+    return {
+      category: "Documento",
+      variant: "pdf",
+      svg: `<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.25h6.25L14.25 5.75v10a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1v-12.5a1 1 0 0 1 1-1Z"/><path d="M10.5 2.25v3.75h3.75M6.25 9.5h5.5M6.25 12.5h3.75"/></svg>`
+    };
+  }
+  if (fmt === "pptx" || fmt === "ppt") {
+    return {
+      category: "Apresentação",
+      variant: "slides",
+      svg: `<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.25" y="3" width="13.5" height="9.5" rx="1.8"/><path d="M9 12.5v3M6.25 15.5h5.5M5.5 7.5h4.5M5.5 9.75h7"/></svg>`
+    };
+  }
+  if (fmt === "docx" || fmt === "doc") {
+    return {
+      category: "Documento",
+      variant: "word",
+      svg: `<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.25h6.25L14.25 5.75v10a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1v-12.5a1 1 0 0 1 1-1Z"/><path d="M10.5 2.25v3.75h3.75M6.25 9h5.5M6.25 11.75h5.5M6.25 14.25h3.5"/></svg>`
+    };
+  }
+  return {
+    category: "Arquivo",
+    variant: "file",
+    svg: `<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.25h6.25L14.25 5.75v10a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1v-12.5a1 1 0 0 1 1-1Z"/><path d="M10.5 2.25v3.75h3.75M6.25 10h5.5M6.25 12.75h4"/></svg>`
+  };
 }
 
 function ensureRequestedDocumentAction(userPrompt, proposal, cleanText) {
