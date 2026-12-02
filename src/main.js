@@ -1956,25 +1956,27 @@ function renderNodes() {
     ].filter(Boolean).join(" ");
     card.dataset.id = node.id;
     card.dataset.status = status;
-    const minW = node.type === "image" ? 72 : MIN_CARD_WIDTH;
-    const minH = node.type === "image" ? 48 : rootCard ? 96 : MIN_CARD_HEIGHT;
-    const GRID = 24;
-    const HEIGHT_GRID = GRID * 2;
-    node.x = Math.round((Number(node.x) || 0) / GRID) * GRID;
-    node.y = Math.round((Number(node.y) || 0) / GRID) * GRID;
-    node.w = Math.max(minW, Math.round((Number(node.w) || minW) / GRID) * GRID);
-    node.h = Math.max(minH, Math.round((Number(node.h) || (rootCard ? 96 : DEFAULT_CARD_HEIGHT)) / HEIGHT_GRID) * HEIGHT_GRID);
+    const minW = node.type === "image" ? 72 : 168;
+    const minH = node.type === "image" ? 48 : rootCard ? 96 : 96;
+    const renderX = Number.isFinite(Number(node.x)) ? Math.round(Number(node.x)) : 0;
+    const renderY = Number.isFinite(Number(node.y)) ? Math.round(Number(node.y)) : 0;
+    const renderW = Number.isFinite(Number(node.w)) && Number(node.w) > 0
+      ? Math.max(minW, Math.round(Number(node.w)))
+      : (node.type === "image" ? 240 : MIN_CARD_WIDTH);
+    const renderH = Number.isFinite(Number(node.h)) && Number(node.h) > 0
+      ? Math.max(minH, Math.round(Number(node.h)))
+      : (rootCard ? 96 : DEFAULT_CARD_HEIGHT);
 
-    card.style.left = `${node.x}px`;
-    card.style.top = `${node.y}px`;
-    card.style.width = `${node.w}px`;
+    card.style.left = `${renderX}px`;
+    card.style.top = `${renderY}px`;
+    card.style.width = `${renderW}px`;
     if (node.type === "table") {
       card.style.minHeight = "";
       card.style.height = "auto";
       card.classList.remove("fixed-height");
     } else {
-      card.style.minHeight = `${node.h}px`;
-      card.style.height = `${node.h}px`;
+      card.style.minHeight = `${renderH}px`;
+      card.style.height = `${renderH}px`;
       card.classList.add("fixed-height");
     }
 
@@ -2615,11 +2617,13 @@ function nodeHeight(node) {
   if (node.type === "table") {
     return renderedHeights.get(node.id) || node.h || 144;
   }
-  const minH = node.type === "image" ? 48 : MIN_CARD_HEIGHT;
-  if (node.h > 0) return Math.max(minH, Math.round(node.h / 48) * 48);
+  const minH = node.type === "image" ? 48 : 96;
+  if (Number.isFinite(Number(node.h)) && Number(node.h) > 0) {
+    return Math.max(minH, Math.round(Number(node.h)));
+  }
   const measured = renderedHeights.get(node.id);
   if (measured) {
-    return Math.max(minH, Math.round(measured / 48) * 48);
+    return Math.max(minH, Math.round(measured));
   }
   return DEFAULT_CARD_HEIGHT;
 }
@@ -2727,9 +2731,21 @@ function scheduleNodeHeightSync(nodeId, card) {
       }
       const bodyEl = cardEl.querySelector(".card-body");
       if (bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+        const currentH = nodeHeight(node);
+        const nodeW = node.w || MIN_CARD_WIDTH;
         const extra = bodyEl.scrollHeight - bodyEl.clientHeight;
-        const newHeight = Math.min(672, Math.ceil((nodeHeight(node) + extra + 6) / 48) * 48);
-        if (newHeight > nodeHeight(node)) {
+        let maxAllowedH = 672;
+        for (const other of board.nodes) {
+          if (other.id === node.id) continue;
+          const otherW = other.w || MIN_CARD_WIDTH;
+          const overlapsHorizontally = node.x < other.x + otherW && node.x + nodeW > other.x;
+          if (overlapsHorizontally && other.y >= node.y + currentH) {
+            const gapCap = Math.floor((other.y - node.y - 24) / 48) * 48;
+            maxAllowedH = Math.min(maxAllowedH, Math.max(currentH, gapCap));
+          }
+        }
+        const newHeight = Math.min(maxAllowedH, Math.ceil((currentH + extra + 6) / 48) * 48);
+        if (newHeight > currentH) {
           node.h = newHeight;
           cardEl.style.height = `${newHeight}px`;
           cardEl.style.minHeight = `${newHeight}px`;
@@ -3853,35 +3869,28 @@ function ensureCanvasPositions() {
   const board = activeBoard();
   if (!board) return;
   let changed = false;
-  const placed = [];
-  const GRID = 24;
 
   board.nodes.forEach((node, index) => {
-    if (!Number.isFinite(node.x) || !Number.isFinite(node.y) || (isDefaultNewAction(node) && overlapsPlacedNodes(node, placed))) {
+    const isRoot = isRootNode(board, node.id);
+    const isImage = node.type === "image";
+    const isTable = node.type === "table";
+
+    if (!Number.isFinite(node.w) || node.w <= 0) {
+      node.w = isImage ? 240 : MIN_CARD_WIDTH;
+      changed = true;
+    }
+
+    if (!isTable && (!Number.isFinite(node.h) || node.h <= 0)) {
+      node.h = isImage ? 144 : isRoot ? 96 : DEFAULT_CARD_HEIGHT;
+      changed = true;
+    }
+
+    if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) {
       const position = getNextActionPosition(board, index);
       node.x = position.x;
       node.y = position.y;
       changed = true;
     }
-
-    const HEIGHT_GRID = GRID * 2;
-    const isImage = node.type === "image";
-    const minW = isImage ? 72 : MIN_CARD_WIDTH;
-    const minH = isImage ? 48 : MIN_CARD_HEIGHT;
-    const snappedX = Math.round(node.x / GRID) * GRID;
-    const snappedY = Math.round(node.y / GRID) * GRID;
-    const snappedW = Math.max(minW, Math.round((node.w || minW) / GRID) * GRID);
-    const snappedH = Math.max(minH, Math.round((node.h || 144) / HEIGHT_GRID) * HEIGHT_GRID);
-
-    if (node.x !== snappedX || node.y !== snappedY || node.w !== snappedW || node.h !== snappedH) {
-      node.x = snappedX;
-      node.y = snappedY;
-      node.w = snappedW;
-      node.h = snappedH;
-      changed = true;
-    }
-
-    placed.push(node);
   });
 
   if (changed) {
