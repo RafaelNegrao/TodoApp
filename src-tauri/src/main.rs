@@ -1157,17 +1157,28 @@ fn gemini_translate_agent() -> &'static ureq::Agent {
     AGENT.get_or_init(|| build_schannel_agent(Duration::from_secs(3), Duration::from_secs(5)))
 }
 
-// Cascata completa de modelos de texto da API Gemini/Gemma ordenada por velocidade real
-// (benchmark medido) + maior cota diaria (RPD):
-// 1. Top rapidos e alta cota (500 RPD, ~800ms): gemini-3.1-flash-lite, gemini-3.5-flash-lite
-// 2. Fallbacks rapidos com cota ativa (20 RPD): robotics-er-2, 3-flash, 3.6-flash, 4-hydrogen, 3.8-flash
+// Cascata do tradutor (ordem de prioridade por velocidade + maior cota diaria):
+// 1. Rapidos com alta cota (500 RPD): gemini-3.1-flash-lite, gemini-3.5-flash-lite
+// 2. Fallbacks rapidos (20 RPD): 3-flash, 3.6-flash, 4-hydrogen, 3.8-flash, robotics-er-2
 // 3. Cota gigante de seguranca (14.4K RPD): gemma-4-26b-a4b-it, gemma-4-31b-it
-// 4. Demais modelos de texto da API como ultimo recurso caso tenham cota liberada
+// 4. Novos modelos sem cota publicada (neon, carbon, argon) e modelos legados como ultimo recurso
+// Modelos indisponiveis/sem cota na chave sao pulados automaticamente (404/429 -> cooldown).
 const GEMINI_MODEL_CASCADE: &[&str] = &[
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-robotics-er-2-preview",
     "gemini-flash-latest",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-4-argon",
     "gemini-2.5-pro",
     "gemini-3.1-pro-preview",
     "gemini-pro-latest",
@@ -1186,7 +1197,13 @@ const SIDE_CHAT_MODEL_CASCADE: &[&str] = &[
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
+    "gemini-robotics-er-2-preview",
+    "gemma-4-26b-a4b-it",
     "gemma-4-31b-it",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-4-argon",
+    "gemini-3.1-pro-preview",
 ];
 
 fn build_chat_model_list(preferred_model: Option<&str>) -> Vec<String> {
@@ -1338,7 +1355,10 @@ fn clear_model_cooldown(model: &str) {
 fn model_daily_quota_label(model: &str) -> &'static str {
     match model {
         "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite" | "gemini-2.5-flash-lite" => "500/dia",
-        "gemma-4-31b-it" => "14.4k/dia",
+        "gemma-4-31b-it" | "gemma-4-26b-a4b-it" => "14.4k/dia",
+        "gemini-4-neon" | "gemini-4-carbon" | "gemini-4-argon" | "gemini-3.1-pro-preview" => {
+            "limite variável"
+        }
         _ => "20/dia",
     }
 }

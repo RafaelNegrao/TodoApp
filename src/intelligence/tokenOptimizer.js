@@ -27,7 +27,12 @@ const MODEL_PRICING_PER_1M_USD = Object.freeze({
   "gemini-3.1-flash-lite": { input: 0.075, output: 0.30 },
   "gemini-2.5-pro": { input: 1.25, output: 5.00 },
   "gemini-3.1-pro-preview": { input: 1.25, output: 5.00 },
-  "gemma-4-31b-it": { input: 0.05, output: 0.15 }
+  "gemma-4-31b-it": { input: 0.05, output: 0.15 },
+  "gemma-4-26b-a4b-it": { input: 0.04, output: 0.12 },
+  "gemini-robotics-er-2-preview": { input: 0.15, output: 0.60 },
+  "gemini-4-neon": { input: 0.20, output: 0.80 },
+  "gemini-4-carbon": { input: 0.20, output: 0.80 },
+  "gemini-4-argon": { input: 0.20, output: 0.80 }
 });
 
 export function estimateTextTokens(text) {

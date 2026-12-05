@@ -10526,7 +10526,13 @@ function initAiTranslatorPanel() {
     { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Lite", desc: "Leve e econômico" },
     { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Lite", desc: "Respostas ultrarrápidas" },
     { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Lite", desc: "Baixo custo de tokens" },
-    { value: "gemma-4-31b-it", label: "Gemma 4 31B", desc: "Modelo aberto 31B" }
+    { value: "gemini-robotics-er-2-preview", label: "Gemini Robotics ER 2", desc: "Raciocínio espacial (preview)" },
+    { value: "gemma-4-26b-a4b-it", label: "Gemma 4 26B", desc: "Modelo aberto 26B · cota alta" },
+    { value: "gemma-4-31b-it", label: "Gemma 4 31B", desc: "Modelo aberto 31B" },
+    { value: "gemini-4-neon", label: "Gemini 4 Neon", desc: "Nova geração 4 (sem cota publicada)" },
+    { value: "gemini-4-carbon", label: "Gemini 4 Carbon", desc: "Nova geração 4 (sem cota publicada)" },
+    { value: "gemini-4-argon", label: "Gemini 4 Argon", desc: "Nova geração 4 (sem cota publicada)" },
+    { value: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", desc: "Máxima qualidade de raciocínio" }
   ];
   const chatModelBtn = document.getElementById("aiChatModelBtn");
   const chatModelLabel = document.getElementById("aiChatModelLabel");
