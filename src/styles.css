@@ -4436,7 +4436,7 @@ body.translator-floating-mode .attachments-popup {
 .new-card-popup,
 .user-create-popup {
   position: fixed;
-  z-index: 40;
+  z-index: 1200;
   display: grid;
   gap: 8px;
   padding: 12px;

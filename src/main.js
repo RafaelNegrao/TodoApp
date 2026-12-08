@@ -3300,7 +3300,10 @@ function initUsersRail() {
     element: usersRail,
     isPinnedCollapsed: () => usersRailPinnedCollapsed,
     applyCollapsed: applyUsersRailCollapsed,
-    shouldKeepOpen: () => Boolean(usersRail.querySelector("input:focus"))
+    shouldKeepOpen: () => Boolean(
+      usersRail.querySelector("input:focus") ||
+      (userCreateForm && !userCreateForm.hidden)
+    )
   });
 }
 
@@ -4689,7 +4692,7 @@ function handleUpdateImage(event) {
 
 
 function openUserCreatePopup(event) {
-  event.preventDefault();
+  event?.preventDefault?.();
   closeNewCardModal();
   closeTaskEditPopup();
   closeAttachmentsPopup();
