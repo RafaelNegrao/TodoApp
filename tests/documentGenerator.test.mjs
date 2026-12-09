@@ -5,9 +5,9 @@ import {
   TaskDocumentExtractor,
   normalizeDocumentFormat,
   sanitizeDocumentFileName
-} from "../src/intelligence/documentGenerator.js";
-import { PromptModuleRegistry, MODULE_IDS } from "../src/intelligence/tokenOptimizer.js";
-import { serializeTableToken } from "../src/cardTable.js";
+} from "../src/js/ai/documentGenerator.js";
+import { PromptModuleRegistry, MODULE_IDS } from "../src/js/ai/tokenOptimizer.js";
+import { serializeTableToken } from "../src/js/canvas/cardTable.js";
 
 function bytesToAscii(bytes) {
   return Buffer.from(bytes).toString("latin1");

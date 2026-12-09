@@ -1,4 +1,4 @@
-import { clamp, escapeAttr, normalizeText } from "./utils/common.js";
+import { clamp, escapeAttr, normalizeText } from "../utils/common.js";
 
 const CARD_TABLE_TOKEN_PREFIX = "[[table:";
 const CARD_TABLE_TOKEN_SUFFIX = "]]";

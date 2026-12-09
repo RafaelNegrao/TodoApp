@@ -1,6 +1,6 @@
 import { invoke, clamp } from "../utils/common.js";
-import { appPersistence } from "../intelligence/persistenceService.js";
-import { AlarmSoundPlayer, ALARM_SOUND_KEY, getSelectedAlarmSound } from "../intelligence/reminderService.js";
+import { appPersistence } from "../ai/persistenceService.js";
+import { AlarmSoundPlayer, ALARM_SOUND_KEY, getSelectedAlarmSound } from "../ai/reminderService.js";
 import {
   AI_ICON_STYLE_KEY,
   AI_ICON_COLOR_KEY,
@@ -9,7 +9,7 @@ import {
   DEFAULT_AI_ICON_COLOR,
   getSelectedAiIconStyle,
   getSelectedAiIconColor
-} from "../grokDodecahedronLoader.js";
+} from "../canvas/grokDodecahedronLoader.js";
 
 export const SETTINGS_KEYS = Object.freeze({
   LINK_STYLE: "todocompanion.settings.linkStyle",
@@ -404,7 +404,7 @@ export function initSettings() {
     applyCardFontSizeUi(currentCardFontSize());
     applyScreenShareProtection(currentScreenShareProtection());
     syncAiIconSettingsUi();
-  }).catch(() => {});
+  }).catch(() => { });
 
   window.addEventListener("keydown", e => {
     if (e.key === "Escape" && !modal.hidden) close();

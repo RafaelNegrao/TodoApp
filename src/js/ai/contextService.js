@@ -1,5 +1,5 @@
 import { tokenizeNormalized } from "../utils/common.js";
-import { buildAppContextSnapshot, promptReferencesCrossTask } from "../aiAppAgent.js";
+import { buildAppContextSnapshot, promptReferencesCrossTask } from "./aiAppAgent.js";
 import { PromptModuleRegistry } from "./tokenOptimizer.js";
 
 const normalizeTokens = text => tokenizeNormalized(text, { stripCardTokens: true });

@@ -8,7 +8,7 @@ import {
   describeAiAction,
   buildAppContextSnapshot,
   executeAiActionPlan
-} from "../src/aiAppAgent.js";
+} from "../src/js/ai/aiAppAgent.js";
 
 test("extractAiActionProposal separa texto da resposta e JSON de acoes", () => {
   const reply = `Posso criar a task e o card para você.\n\n[[APP_ACTIONS]]\n{\n  "summary": "Criar task e card",\n  "actions": [\n    { "type": "create_task", "title": "Deploy v2", "userName": "Rafael" },\n    { "type": "create_card", "body": "Rodar testes" }\n  ]\n}\n[[/APP_ACTIONS]]`;
@@ -150,7 +150,7 @@ test("executeAiActionPlan executa acoes independentes de forma assincrona e emit
 });
 
 test("create_table_card e buildAppContextSnapshot expoem tabelas decodificadas, tipos e anexos", async () => {
-  const { serializeTableToken } = await import("../src/cardTable.js");
+  const { serializeTableToken } = await import("../src/js/canvas/cardTable.js");
   assert.match(
     describeAiAction({ type: "create_table_card", hasCheckboxes: true, rows: [["[ ]", "Item 1"], ["[ ]", "Item 2"]] }),
     /tabela Todo List.*2 linhas/

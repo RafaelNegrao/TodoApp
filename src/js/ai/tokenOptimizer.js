@@ -124,9 +124,12 @@ export class PromptModuleRegistry {
       ].join("\n"),
 
       [MODULE_IDS.ATTACHMENTS]: [
-        "ATTACHMENTS & SCREENSHOT:",
+        "ATTACHMENTS & SCREENSHOT (VISUAL SCREEN POINTER):",
         "- Attached files (PDF, image, audio, video, CSV/text) are injected in the user message. Card media syntax: '![video](userId/file)', '![audio](userId/file)', '@[name](attachment:id)'.",
-        "- If `current_screen.jpg` is attached, analyze the screenshot directly without emitting [[APP_ACTIONS]] unless requested."
+        "- VISUAL INDICATION ON SCREEN: Whenever `current_screen.jpg` is attached AND the user asks about their screen (where something is, where to click, or asks to see/explain/find a button, error, field, menu, icon, text, or area visible on screen), answer clearly AND emit a `point_on_screen` action inside [[APP_ACTIONS]] to highlight it directly on the user's live monitor.",
+        "- Use exact 2D bounding-box grounding `box_2d`: `[ymin, xmin, ymax, xmax]` in normalized 0..1000 integers on `current_screen.jpg` ([0,0]=top-left, [1000,1000]=bottom-right), tightly enclosing ONLY each exact target button/icon/field/text. When multiple elements/errors/steps apply, return ALL of them (up to 8 targets, NOT just one):",
+        "  * {\"type\":\"point_on_screen\",\"targets\":[{\"box_2d\":[210,740,248,845]},{\"box_2d\":[320,120,355,260]}]}",
+        "- Omit `point_on_screen` only if `current_screen.jpg` was attached passively and the prompt is unrelated to anything on screen."
       ].join("\n"),
 
       [MODULE_IDS.INTERNET]: [
@@ -252,6 +255,7 @@ export class PromptModuleRegistry {
     const coreText = this.modules[MODULE_IDS.CORE];
     const dynamicBlocks = [];
     const actionCapableModules = [
+      MODULE_IDS.ATTACHMENTS,
       MODULE_IDS.TASKS,
       MODULE_IDS.CANVAS,
       MODULE_IDS.FLOWCHARTS,

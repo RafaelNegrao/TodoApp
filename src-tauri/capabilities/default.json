@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for the main TODOCompanion window",
-  "windows": ["main", "reminder-overlay*"],
+  "windows": ["main", "reminder-overlay*", "screen-pointer-overlay*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging"

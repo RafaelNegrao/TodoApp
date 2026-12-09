@@ -1,6 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod screen_pointer;
+
+use screen_pointer::{
+    encode_rgb_buffer_to_png, get_screen_pointer_payload, hide_screen_pointer,
+    show_screen_pointer, CapturedMonitorBounds, CapturedScreenFrame, ScreenPointerState,
+    ScreenPointerTarget, ScreenVisualGrounder,
+};
 
 use std::env;
 use std::fs;
@@ -906,7 +913,7 @@ fn sync_reminder_overlay_window(
     let overlay = tauri::WebviewWindowBuilder::new(
         app,
         &label,
-        tauri::WebviewUrl::App("reminder-overlay.html".into()),
+        tauri::WebviewUrl::App("overlays/reminder-overlay.html".into()),
     )
     .title("TODOCompanion Alert")
     .inner_size(REMINDER_OVERLAY_WIDTH, target_h)
@@ -1204,6 +1211,19 @@ const SIDE_CHAT_MODEL_CASCADE: &[&str] = &[
     "gemini-4-carbon",
     "gemini-4-argon",
     "gemini-3.1-pro-preview",
+];
+
+const VISION_GROUNDING_MODELS: &[&str] = &[
+    "gemini-2.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-flash-latest",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-robotics-er-2-preview",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
 ];
 
 fn build_chat_model_list(preferred_model: Option<&str>) -> Vec<String> {
@@ -1893,6 +1913,10 @@ fn execute_gemini_fast_payload_with_model(
     let mut payload_compat = fold_system_instruction_into_user(payload_no_tools.clone());
     if let Some(obj) = payload_compat.as_object_mut() {
         obj.remove("tools");
+        if let Some(gc) = obj.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
+            gc.remove("thinkingConfig");
+            gc.remove("responseMimeType");
+        }
     }
     let mut payload_compact = compact_payload_for_token_budget(&payload_no_tools, 14000, true);
     if let Some(obj) = payload_compact.as_object_mut() {
@@ -1964,9 +1988,14 @@ fn execute_gemini_fast_payload_with_model(
             model, key
         );
 
+        let has_custom_thinking_or_schema = payload
+            .get("generationConfig")
+            .map(|gc| gc.get("thinkingConfig").is_some() || gc.get("responseMimeType").is_some())
+            .unwrap_or(false);
+
         let candidates: Vec<&serde_json::Value> = if model.starts_with("gemma-") {
             vec![&payload_gemma_compact, &payload_gemma]
-        } else if model_prefers_minimal_thinking(&model) {
+        } else if !has_custom_thinking_or_schema && model_prefers_minimal_thinking(&model) {
             if has_tools {
                 vec![
                     &payload_fast_think,
@@ -2076,8 +2105,10 @@ fn execute_gemini_fast_payload_with_model(
                     if code == 400
                         && (candidate_has_tools
                             || err_body.contains("thinkingConfig")
+                            || err_body.contains("responseMimeType")
                             || err_body.contains("systemInstruction")
                             || err_body.contains("Developer instruction")
+                            || err_lower.contains("json mode")
                             || err_lower.contains("tool")
                             || err_lower.contains("google_search")
                             || err_lower.contains("grounding"))
@@ -2210,6 +2241,7 @@ struct AiChatReply {
     prompt_tokens: u32,
     completion_tokens: u32,
     total_tokens: u32,
+    screen_targets: Vec<ScreenPointerTarget>,
 }
 
 #[derive(Serialize)]
@@ -2238,37 +2270,33 @@ mod win_screen_snapshot {
         WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
-    const MAX_CAPTURE_WIDTH: i32 = 1440;
+    const MAX_CAPTURE_WIDTH: i32 = 2560;
 
-    fn encode_rgb_to_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-        let mut out = Vec::with_capacity((width * height) as usize);
-        {
-            let mut encoder = png::Encoder::new(&mut out, width, height);
-            encoder.set_color(png::ColorType::Rgb);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder.set_compression(png::Compression::Fast);
-            let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-            writer.write_image_data(rgb).map_err(|e| e.to_string())?;
-        }
-        Ok(out)
-    }
-
-    pub fn capture_monitor_png_base64(raw_hwnd: isize) -> Result<String, String> {
+    pub fn capture_monitor_frame(
+        raw_hwnd: isize,
+        exclude_self_window: bool,
+    ) -> Result<super::CapturedScreenFrame, String> {
         unsafe {
             let hwnd = HWND(raw_hwnd as *mut std::ffi::c_void);
-            let excluded = if !hwnd.0.is_null() {
+            let mut prev_affinity = 0u32;
+            let already_excluded = !hwnd.0.is_null()
+                && windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity(
+                    hwnd,
+                    &mut prev_affinity,
+                )
+                .is_ok()
+                && prev_affinity == WDA_EXCLUDEFROMCAPTURE.0;
+            let temp_excluded = exclude_self_window && !hwnd.0.is_null() && !already_excluded && {
                 let ok = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
                 if ok {
-                    thread::sleep(Duration::from_millis(20));
+                    thread::sleep(Duration::from_millis(48));
                 }
                 ok
-            } else {
-                false
             };
 
             let capture_res = capture_monitor_inner(hwnd);
 
-            if excluded {
+            if temp_excluded {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
             }
 
@@ -2276,7 +2304,7 @@ mod win_screen_snapshot {
         }
     }
 
-    unsafe fn capture_monitor_inner(hwnd: HWND) -> Result<String, String> {
+    unsafe fn capture_monitor_inner(hwnd: HWND) -> Result<super::CapturedScreenFrame, String> {
         let mut left = 0;
         let mut top = 0;
         let mut src_w = GetSystemMetrics(SM_CXSCREEN).max(640);
@@ -2395,7 +2423,21 @@ mod win_screen_snapshot {
                 rgb.push(px[1]); // G
                 rgb.push(px[0]); // B
             }
-            encode_rgb_to_png(&rgb, out_w as u32, out_h as u32).map(|png| encode_base64(&png))
+            let bounds = super::CapturedMonitorBounds {
+                left,
+                top,
+                width: src_w,
+                height: src_h,
+            };
+            let png = super::encode_rgb_buffer_to_png(&rgb, out_w as u32, out_h as u32)?;
+            let overview_png_base64 = encode_base64(&png);
+            Ok(super::CapturedScreenFrame {
+                rgb,
+                width: out_w as u32,
+                height: out_h as u32,
+                overview_png_base64,
+                bounds,
+            })
         } else {
             Err("Falha ao capturar tela".to_string())
         };
@@ -2410,10 +2452,14 @@ mod win_screen_snapshot {
 }
 
 #[tauri::command]
-async fn capture_current_monitor_png(app: tauri::AppHandle) -> Result<String, String> {
+async fn capture_current_monitor_png(
+    app: tauri::AppHandle,
+    pointer_state: State<'_, ScreenPointerState>,
+    floating_state: State<'_, FloatingTranslatorState>,
+) -> Result<String, String> {
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = app;
+        let _ = (app, pointer_state, floating_state);
         Err("Captura de tela disponivel apenas no Windows".to_string())
     }
 
@@ -2424,11 +2470,23 @@ async fn capture_current_monitor_png(app: tauri::AppHandle) -> Result<String, St
             .and_then(|w| w.hwnd().ok())
             .map(|h| h.0 as isize)
             .unwrap_or(0);
-        tauri::async_runtime::spawn_blocking(move || {
-            win_screen_snapshot::capture_monitor_png_base64(raw_hwnd)
+        let is_floating = floating_state
+            .0
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false);
+        let frame = tauri::async_runtime::spawn_blocking(move || {
+            win_screen_snapshot::capture_monitor_frame(raw_hwnd, is_floating)
         })
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+
+        let png_b64 = frame.overview_png_base64.clone();
+        if let Ok(mut guard) = pointer_state.0.lock() {
+            guard.record_captured_frame(frame);
+        }
+
+        Ok(png_b64)
     }
 }
 
@@ -2941,11 +2999,17 @@ fn compose_modular_chat_system_prompt(
          - `operatorProfile` is the user chatting; `users[]` are task clients/contexts. Work strictly within the active task unless cross-task action is requested.",
     );
 
+    let mut has_action_module = false;
+
     if has_attachments || has_mod("attachments") {
+        has_action_module = true;
         sections.push(
-            "ATTACHMENTS & SCREENSHOT:\n\
+            "ATTACHMENTS & SCREENSHOT (VISUAL SCREEN POINTER):\n\
              - Attached files (PDF, image, audio, video, CSV/text) are injected in the user message. Card media syntax: '![video](userId/file)', '![audio](userId/file)', '@[name](attachment:id)'.\n\
-             - If `current_screen.jpg` is attached, analyze the screenshot directly without emitting [[APP_ACTIONS]] unless requested.",
+             - VISUAL INDICATION ON SCREEN: Whenever `current_screen.jpg` is attached AND the user asks about their screen (e.g., where something is, where/what to click, or asks to see, locate, analyze, or explain an error, button, field, icon, menu, text, or region visible on screen), answer clearly AND emit a `point_on_screen` action inside [[APP_ACTIONS]] so a visual highlight appears directly on their live monitor!\n\
+             - Use exact 2D bounding-box grounding `box_2d`: `[ymin, xmin, ymax, xmax]` in normalized 0..1000 integers relative to `current_screen.jpg` ([0,0] = top-left, [1000,1000] = bottom-right), tightly enclosing ONLY each exact target button/icon/field/text without extra margin. If multiple elements/errors/steps apply, return ALL of them (up to 8 targets, NOT just one):\n\
+               * {\"type\":\"point_on_screen\",\"targets\":[{\"box_2d\":[210,740,248,845]},{\"box_2d\":[320,120,355,260]}]}\n\
+             - Omit `point_on_screen` only if `current_screen.jpg` was attached passively and the user's prompt is unrelated to anything visible on the screen.",
         );
     }
 
@@ -2955,8 +3019,6 @@ fn compose_modular_chat_system_prompt(
              - Live web search results, currency rates, and extracted URL texts are injected directly into the user message — use those facts/numbers immediately.",
         );
     }
-
-    let mut has_action_module = false;
 
     if has_mod("tasks") {
         has_action_module = true;
@@ -3066,6 +3128,7 @@ fn compose_modular_chat_system_prompt(
 #[tauri::command]
 async fn ai_chat_english(
     app: tauri::AppHandle,
+    pointer_state: State<'_, ScreenPointerState>,
     messages: Vec<AiChatMessage>,
     formality: u8,
     api_key: Option<String>,
@@ -3080,12 +3143,18 @@ async fn ai_chat_english(
             prompt_tokens: 0,
             completion_tokens: 0,
             total_tokens: 0,
+            screen_targets: Vec::new(),
         });
     }
 
     let (key, _models) = resolve_gemini_key_and_models(api_key)?;
     let root_dir = app_root(&app).ok();
     let models = build_chat_model_list(preferred_model.as_deref());
+    let captured_frame = pointer_state
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.last_captured_frame());
     let _ = formality;
     let ctx_json = app_context.unwrap_or_else(|| "{}".to_string());
     let extra_app_attachments = app_attachments.unwrap_or_default();
@@ -3100,6 +3169,73 @@ async fn ai_chat_english(
             .last()
             .map(|m| m.text.clone())
             .unwrap_or_default();
+        let screen_attachment = filtered_msgs
+            .last()
+            .and_then(|m| m.attachments.iter().find(|a| a.name == "current_screen.jpg"))
+            .and_then(|a| {
+                let b64 = a.data_base64.as_deref()?.trim();
+                if b64.is_empty() {
+                    return None;
+                }
+                let mime = a
+                    .mime_type
+                    .split(';')
+                    .next()
+                    .unwrap_or("image/jpeg")
+                    .trim()
+                    .to_string();
+                Some((mime, b64.to_string()))
+            });
+        let prev_context_snippet = if filtered_msgs.len() >= 2 {
+            let start = filtered_msgs.len().saturating_sub(3);
+            filtered_msgs[start..filtered_msgs.len() - 1]
+                .iter()
+                .map(|m| {
+                    let speaker = if m.role == "model" { "Assistant" } else { "User" };
+                    let snippet: String = m.text.chars().take(220).collect();
+                    format!("{speaker}: {snippet}")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            String::new()
+        };
+        let grounding_handle = if let Some((overview_mime, overview_b64)) = screen_attachment {
+            if ScreenVisualGrounder::should_attempt_grounding(&last_user_text) {
+                captured_frame.map(|frame_arc| {
+                    let key_clone = key.clone();
+                    let grounding_models: Vec<String> = VISION_GROUNDING_MODELS
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect();
+                    let user_ctx = if prev_context_snippet.is_empty() {
+                        last_user_text.clone()
+                    } else {
+                        format!("Previous turn:\n{prev_context_snippet}\n\nCurrent user request:\n{last_user_text}")
+                    };
+                    thread::spawn(move || {
+                        ScreenVisualGrounder::locate_targets(
+                            &frame_arc,
+                            &overview_mime,
+                            &overview_b64,
+                            &user_ctx,
+                            &|vision_payload| {
+                                execute_gemini_fast_payload(
+                                    &key_clone,
+                                    &grounding_models,
+                                    vision_payload,
+                                    false,
+                                )
+                            },
+                        )
+                    })
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let has_any_attachments = !extra_app_attachments.is_empty()
             || filtered_msgs.iter().any(|m| !m.attachments.is_empty());
         let enable_web_search = prompt_needs_web_search(&last_user_text);
@@ -3155,6 +3291,11 @@ async fn ai_chat_english(
                                     .trim()
                                     .to_string();
                                 if is_gemini_supported_inline_mime(&clean_mime) {
+                                    if msg_idx == last_idx && att.name == "current_screen.jpg" {
+                                        parts.push(serde_json::json!({
+                                            "text": "[Live monitor capture: current_screen.jpg — if the user's request relates to anything visible on this screen, include `point_on_screen` with tight 0..1000 `box_2d`: [ymin,xmin,ymax,xmax] inside [[APP_ACTIONS]] to visually highlight the exact target on their monitor.]"
+                                        }));
+                                    }
                                     parts.push(serde_json::json!({
                                         "inlineData": {
                                             "mimeType": clean_mime,
@@ -3239,12 +3380,16 @@ async fn ai_chat_english(
         }
 
         let (text, model, usage) = result?;
+        let screen_targets = grounding_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
         Ok(AiChatReply {
             text,
             model,
             prompt_tokens: usage.prompt_tokens,
             completion_tokens: usage.completion_tokens,
             total_tokens: usage.total_tokens,
+            screen_targets,
         })
     })
     .await
@@ -5107,7 +5252,7 @@ fn encode_wav_16khz_mono(mut mic: Vec<f32>, mut sys: Vec<f32>) -> Vec<u8> {
     wav
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
     for chunk in bytes.chunks(3) {
@@ -7724,6 +7869,7 @@ fn main() {
             app.manage(FloatingTranslatorState::default());
             app.manage(DesktopAiFabState::default());
             app.manage(ReminderOverlayState::default());
+            app.manage(ScreenPointerState::default());
 
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
@@ -7810,6 +7956,9 @@ fn main() {
             ai_translate_fast,
             ai_chat_english,
             capture_current_monitor_png,
+            get_screen_pointer_payload,
+            show_screen_pointer,
+            hide_screen_pointer,
             transcribe_audio_gemini,
             transcribe_attachment_zoom_summary,
             ask_ai_about_media,

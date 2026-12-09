@@ -8,13 +8,13 @@ import {
   ConversationContextManager,
   TokenBudgetManager,
   TokenMetricsMonitor
-} from "../src/intelligence/tokenOptimizer.js";
-import { WorkspaceContextService } from "../src/intelligence/contextService.js";
+} from "../src/js/ai/tokenOptimizer.js";
+import { WorkspaceContextService } from "../src/js/ai/contextService.js";
 import {
   buildAppContextSnapshot,
   collectRelevantAppAttachments,
   executeAiActionPlan
-} from "../src/aiAppAgent.js";
+} from "../src/js/ai/aiAppAgent.js";
 
 const LEGACY_MONOLITHIC_PROMPT_CHARS = 6750; // Prompt monolitico anterior (~1776 tokens)
 

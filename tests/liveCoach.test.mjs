@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveEnglishCoachController, parseLiveCoachAdvice } from "../src/liveCoach.js";
+import { LiveEnglishCoachController, parseLiveCoachAdvice } from "../src/js/ai/liveCoach.js";
 
 function deferred() {
   let resolve;

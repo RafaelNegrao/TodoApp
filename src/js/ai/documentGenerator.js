@@ -1,5 +1,5 @@
-import { decodeTableData } from "../cardTable.js";
-import { routeLinkPath } from "../linkRouting.js";
+import { decodeTableData } from "../canvas/cardTable.js";
+import { routeLinkPath } from "../canvas/linkRouting.js";
 
 const FORMAT_MIME_MAP = Object.freeze({
   pdf: "application/pdf",
@@ -618,10 +618,10 @@ class PdfDocumentBuilder {
           ? [0.14, 0.17, 0.25]
           : hasCustomColor
             ? [
-                0.12 + accent[0] * 0.22,
-                0.13 + accent[1] * 0.22,
-                0.17 + accent[2] * 0.22
-              ]
+              0.12 + accent[0] * 0.22,
+              0.13 + accent[1] * 0.22,
+              0.17 + accent[2] * 0.22
+            ]
             : [0.145, 0.16, 0.205];
 
       const strokeRgb = isComplete
@@ -1860,23 +1860,23 @@ export class DocumentGeneratorService {
 
     let doc = shouldUseTaskCards && taskContext?.board
       ? TaskDocumentExtractor.fromTask({
-          user: taskContext.user,
-          task: taskContext.task,
-          board: taskContext.board,
-          titleOverride: spec.title || "",
-          subtitleOverride: spec.subtitle || ""
-        })
+        user: taskContext.user,
+        task: taskContext.task,
+        board: taskContext.board,
+        titleOverride: spec.title || "",
+        subtitleOverride: spec.subtitle || ""
+      })
       : {
-          title: spec.title || taskContext?.task?.title || "Documento",
-          subtitle: spec.subtitle || "",
-          metadata: spec.metadata || `Gerado em ${new Date().toLocaleDateString("pt-BR")}`,
-          flowTitle: spec.flowTitle || "Fluxo",
-          flow: Array.isArray(spec.flow) ? spec.flow : [],
-          sections: Array.isArray(spec.sections) ? spec.sections : [],
-          table: spec.table || null,
-          sheets: Array.isArray(spec.sheets) ? spec.sheets : null,
-          slides: Array.isArray(spec.slides) ? spec.slides : null
-        };
+        title: spec.title || taskContext?.task?.title || "Documento",
+        subtitle: spec.subtitle || "",
+        metadata: spec.metadata || `Gerado em ${new Date().toLocaleDateString("pt-BR")}`,
+        flowTitle: spec.flowTitle || "Fluxo",
+        flow: Array.isArray(spec.flow) ? spec.flow : [],
+        sections: Array.isArray(spec.sections) ? spec.sections : [],
+        table: spec.table || null,
+        sheets: Array.isArray(spec.sheets) ? spec.sheets : null,
+        slides: Array.isArray(spec.slides) ? spec.slides : null
+      };
 
     if (spec.body && !doc.sections.length) {
       doc.sections = [{ heading: spec.heading || "", body: String(spec.body) }];

@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TODOCompanion Screen Pointer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100vw;
+      height: 100vh;
+      background: transparent;
+      overflow: hidden;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      transition: opacity 160ms ease;
+    }
+
+    .stage.is-visible {
+      opacity: 1;
+    }
+
+    .stage.is-fading {
+      opacity: 0;
+      transition: opacity 320ms ease;
+    }
+
+    /* Moldura clean cravada simetricamente no centro exato (centerX%, centerY%) */
+    .pointer-highlight-box {
+      position: absolute;
+      min-width: 26px;
+      min-height: 22px;
+      transform: translate(-50%, -50%);
+      border-radius: 8px;
+      border: 2.2px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.08);
+      box-shadow:
+        0 0 0 1.5px rgba(15, 23, 42, 0.52),
+        0 0 20px rgba(56, 189, 248, 0.62);
+      animation: boxBreath 1.4s ease-in-out infinite;
+    }
+
+    .pointer-highlight-box::after {
+      content: "";
+      position: absolute;
+      inset: -6px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(56, 189, 248, 0.45);
+      animation: boxRipple 1.5s ease-out infinite;
+    }
+
+    /* Seta clean centralizada na borda inferior (ou superior) da moldura */
+    .box-chevron {
+      position: absolute;
+      left: 50%;
+      top: calc(100% + 5px);
+      width: 22px;
+      height: 22px;
+      margin-left: -11px;
+      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.62));
+      animation: chevronBounceUp 0.9s ease-in-out infinite;
+    }
+
+    .box-chevron.is-above {
+      top: auto;
+      bottom: calc(100% + 5px);
+      animation-name: chevronBounceDown;
+    }
+
+    .box-chevron.is-above svg {
+      transform: scaleY(-1);
+    }
+
+    /* Âncora pontual exata em (x%, y%) */
+    .target-anchor {
+      position: absolute;
+      width: 0;
+      height: 0;
+    }
+
+    .target-ring {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 30px;
+      height: 30px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      border: 2.2px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.12);
+      box-shadow:
+        0 0 0 1.5px rgba(15, 23, 42, 0.5),
+        0 0 16px rgba(56, 189, 248, 0.72);
+      animation: targetPulse 1.35s ease-out infinite;
+    }
+
+    .target-dot {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 8px;
+      height: 8px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 1.5px solid #0f172a;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.95);
+    }
+
+    .pointer-cursor-wrap {
+      position: absolute;
+      left: 1px;
+      top: 1px;
+      width: 25px;
+      height: 25px;
+      animation: cursorNudge 0.9s ease-in-out infinite;
+    }
+
+    .pointer-cursor-wrap.flip-x {
+      left: auto;
+      right: 1px;
+      animation-name: cursorNudgeFlipX;
+    }
+
+    .pointer-cursor-wrap.flip-y {
+      top: auto;
+      bottom: 1px;
+      animation-name: cursorNudgeFlipY;
+    }
+
+    .pointer-cursor-wrap.flip-x.flip-y {
+      animation-name: cursorNudgeFlipXY;
+    }
+
+    .pointer-cursor-svg {
+      width: 25px;
+      height: 25px;
+      display: block;
+      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.62));
+    }
+
+    .pointer-cursor-wrap.flip-x .pointer-cursor-svg {
+      transform: scaleX(-1);
+    }
+
+    .pointer-cursor-wrap.flip-y .pointer-cursor-svg {
+      transform: scaleY(-1);
+    }
+
+    .pointer-cursor-wrap.flip-x.flip-y .pointer-cursor-svg {
+      transform: scale(-1, -1);
+    }
+
+    @keyframes boxBreath {
+      0%,
+      100% {
+        border-color: #38bdf8;
+        box-shadow:
+          0 0 0 1.5px rgba(15, 23, 42, 0.52),
+          0 0 16px rgba(56, 189, 248, 0.48);
+      }
+      50% {
+        border-color: #7dd3fc;
+        box-shadow:
+          0 0 0 1.5px rgba(15, 23, 42, 0.55),
+          0 0 26px rgba(56, 189, 248, 0.88);
+      }
+    }
+
+    @keyframes boxRipple {
+      0% {
+        opacity: 0.75;
+        transform: scale(0.99);
+      }
+      100% {
+        opacity: 0;
+        transform: scale(1.05);
+      }
+    }
+
+    @keyframes targetPulse {
+      0% {
+        transform: translate(-50%, -50%) scale(0.68);
+        opacity: 0.95;
+      }
+      70% {
+        transform: translate(-50%, -50%) scale(1.55);
+        opacity: 0.16;
+      }
+      100% {
+        transform: translate(-50%, -50%) scale(1.75);
+        opacity: 0;
+      }
+    }
+
+    @keyframes chevronBounceUp {
+      0%,
+      100% {
+        transform: translateY(0);
+      }
+      50% {
+        transform: translateY(5px);
+      }
+    }
+
+    @keyframes chevronBounceDown {
+      0%,
+      100% {
+        transform: translateY(0);
+      }
+      50% {
+        transform: translateY(-5px);
+      }
+    }
+
+    @keyframes cursorNudge {
+      0%,
+      100% {
+        transform: translate(0, 0);
+      }
+      50% {
+        transform: translate(5px, 5px);
+      }
+    }
+
+    @keyframes cursorNudgeFlipX {
+      0%,
+      100% {
+        transform: translate(0, 0);
+      }
+      50% {
+        transform: translate(-5px, 5px);
+      }
+    }
+
+    @keyframes cursorNudgeFlipY {
+      0%,
+      100% {
+        transform: translate(0, 0);
+      }
+      50% {
+        transform: translate(5px, -5px);
+      }
+    }
+
+    @keyframes cursorNudgeFlipXY {
+      0%,
+      100% {
+        transform: translate(0, 0);
+      }
+      50% {
+        transform: translate(-5px, -5px);
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="stage" id="stage"></div>
+
+  <script>
+    class ScreenPointerOverlayRenderer {
+      constructor(stageElement) {
+        this.stageElement = stageElement;
+        this.fadeTimerId = 0;
+        this.currentGeneration = 0;
+      }
+
+      renderPayload(payload) {
+        const targets = Array.isArray(payload?.targets) ? payload.targets : [];
+        if (!targets.length) return;
+
+        this.currentGeneration = Number(payload.generation) || (this.currentGeneration + 1);
+        if (this.fadeTimerId) {
+          window.clearTimeout(this.fadeTimerId);
+          this.fadeTimerId = 0;
+        }
+
+        this.stageElement.classList.remove("is-fading");
+        this.stageElement.innerHTML = "";
+
+        targets.forEach(target => {
+          this.appendTargetElements(target);
+        });
+
+        requestAnimationFrame(() => {
+          this.stageElement.classList.add("is-visible");
+        });
+
+        const durationMs = Math.max(2000, Number(payload.durationMs) || 8000);
+        const generationSnapshot = this.currentGeneration;
+        this.fadeTimerId = window.setTimeout(() => {
+          if (this.currentGeneration === generationSnapshot) {
+            this.stageElement.classList.add("is-fading");
+          }
+        }, Math.max(400, durationMs - 340));
+      }
+
+      appendTargetElements(target) {
+        const boxBounds = this.normalizeBoxPercentages(target.boxRect);
+        const centerX = boxBounds
+          ? (boxBounds.xmin + boxBounds.xmax) / 2
+          : this.clampRatio(target.x);
+        const centerY = boxBounds
+          ? (boxBounds.ymin + boxBounds.ymax) / 2
+          : this.clampRatio(target.y);
+
+        if (boxBounds && this.isDiscreteElementBox(boxBounds)) {
+          this.renderBoxIndicator(boxBounds, centerX, centerY);
+        } else {
+          this.renderPointIndicator(centerX, centerY);
+        }
+      }
+
+      renderBoxIndicator(boxBounds, centerX, centerY) {
+        const widthPct = (boxBounds.xmax - boxBounds.xmin) * 100;
+        const heightPct = (boxBounds.ymax - boxBounds.ymin) * 100;
+
+        const boxEl = document.createElement("div");
+        boxEl.className = "pointer-highlight-box";
+        boxEl.style.left = `${(centerX * 100).toFixed(3)}%`;
+        boxEl.style.top = `${(centerY * 100).toFixed(3)}%`;
+        boxEl.style.width = `calc(${widthPct.toFixed(3)}% + 6px)`;
+        boxEl.style.height = `calc(${heightPct.toFixed(3)}% + 6px)`;
+
+        const placeAbove = boxBounds.ymax > 0.86;
+        const chevronWrap = document.createElement("div");
+        chevronWrap.className = `box-chevron${placeAbove ? " is-above" : ""}`;
+        chevronWrap.innerHTML = `
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
+            <path d="M12 3L20 14H14.6V21H9.4V14H4L12 3Z" fill="#38bdf8" stroke="#0f172a" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
+        `;
+
+        boxEl.appendChild(chevronWrap);
+        this.stageElement.appendChild(boxEl);
+      }
+
+      renderPointIndicator(centerX, centerY) {
+        const anchorEl = document.createElement("div");
+        anchorEl.className = "target-anchor";
+        anchorEl.style.left = `${(centerX * 100).toFixed(3)}%`;
+        anchorEl.style.top = `${(centerY * 100).toFixed(3)}%`;
+
+        const ringEl = document.createElement("span");
+        ringEl.className = "target-ring";
+        const dotEl = document.createElement("span");
+        dotEl.className = "target-dot";
+
+        const flipX = centerX > 0.78;
+        const flipY = centerY > 0.80;
+        const cursorWrap = document.createElement("div");
+        cursorWrap.className = "pointer-cursor-wrap";
+        if (flipX) cursorWrap.classList.add("flip-x");
+        if (flipY) cursorWrap.classList.add("flip-y");
+        cursorWrap.innerHTML = `
+          <svg class="pointer-cursor-svg" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+            <path d="M1 1L10.2 23.5L13.8 14.8L22.5 11.2L1 1Z" fill="#38bdf8" stroke="#0f172a" stroke-width="1.9" stroke-linejoin="round"/>
+          </svg>
+        `;
+
+        anchorEl.append(ringEl, dotEl, cursorWrap);
+        this.stageElement.appendChild(anchorEl);
+      }
+
+      normalizeBoxPercentages(boxRect) {
+        if (!Array.isArray(boxRect) || boxRect.length < 4) return null;
+        const ymin = this.clampRatio(Math.min(boxRect[0], boxRect[2]), 0, 1);
+        const xmin = this.clampRatio(Math.min(boxRect[1], boxRect[3]), 0, 1);
+        const ymax = this.clampRatio(Math.max(boxRect[0], boxRect[2]), 0, 1);
+        const xmax = this.clampRatio(Math.max(boxRect[1], boxRect[3]), 0, 1);
+        if (xmax - xmin < 0.002 && ymax - ymin < 0.002) return null;
+        return { ymin, xmin, ymax, xmax };
+      }
+
+      isDiscreteElementBox(boxBounds) {
+        const w = boxBounds.xmax - boxBounds.xmin;
+        const h = boxBounds.ymax - boxBounds.ymin;
+        return w >= 0.004 && h >= 0.004 && w <= 0.48 && h <= 0.48;
+      }
+
+      clampRatio(value, min = 0.002, max = 0.998) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return 0.5;
+        return Math.min(max, Math.max(min, num));
+      }
+    }
+
+    const invoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke || null;
+    const listen = window.__TAURI__?.event?.listen || null;
+    const renderer = new ScreenPointerOverlayRenderer(document.getElementById("stage"));
+
+    if (typeof listen === "function") {
+      listen("screen-pointer-update", event => {
+        if (event?.payload) {
+          renderer.renderPayload(event.payload);
+        }
+      });
+    }
+
+    if (typeof invoke === "function") {
+      invoke("get_screen_pointer_payload")
+        .then(payload => renderer.renderPayload(payload))
+        .catch(() => {});
+    }
+  </script>
+</body>
+
+</html>

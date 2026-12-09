@@ -12,7 +12,7 @@ import {
   isTextualAttachment,
   inferMimeFromFileName
 } from "./utils/common.js";
-import { routeLinkPath } from "./linkRouting.js";
+import { routeLinkPath } from "./canvas/linkRouting.js";
 import {
   GrokDodecahedronRenderer,
   ThinkingPhraseCycler,
@@ -21,8 +21,8 @@ import {
   setAiIconMood,
   getSelectedAiIconStyle,
   getSelectedAiIconColor
-} from "./grokDodecahedronLoader.js";
-import { LiveEnglishCoachController } from "./liveCoach.js";
+} from "./canvas/grokDodecahedronLoader.js";
+import { LiveEnglishCoachController } from "./ai/liveCoach.js";
 import {
   extractAiActionProposal,
   extractAiQuestions,
@@ -33,7 +33,7 @@ import {
   shouldAutoCaptureScreen,
   collectRelevantAppAttachments,
   executeAiActionPlan
-} from "./aiAppAgent.js";
+} from "./ai/aiAppAgent.js";
 import {
   createDefaultTableData,
   createTodoTableData,
@@ -49,25 +49,26 @@ import {
   evaluateCellFormula,
   renderCardTableHtml,
   colIndexToLetter
-} from "./cardTable.js";
-import { appPersistence as persistenceService } from "./intelligence/persistenceService.js";
-import { WorkspaceContextService } from "./intelligence/contextService.js";
-import { WorkspaceUndoStack, buildActionPreviewDiffs } from "./intelligence/actionPreviewUndo.js";
+} from "./canvas/cardTable.js";
+import { appPersistence as persistenceService } from "./ai/persistenceService.js";
+import { WorkspaceContextService } from "./ai/contextService.js";
+import { WorkspaceUndoStack, buildActionPreviewDiffs } from "./ai/actionPreviewUndo.js";
 import {
   ConversationContextManager,
   TokenBudgetManager,
   TokenMetricsMonitor
-} from "./intelligence/tokenOptimizer.js";
+} from "./ai/tokenOptimizer.js";
 import {
   TaskReminderService,
   normalizeReminder,
   formatLocalDateTimeInput,
   formatReminderSummary
-} from "./intelligence/reminderService.js";
+} from "./ai/reminderService.js";
 import {
   sharedDocumentGenerator,
   normalizeDocumentFormat
-} from "./intelligence/documentGenerator.js";
+} from "./ai/documentGenerator.js";
+import { sharedScreenPointerService } from "./ai/screenPointerService.js";
 import {
   SETTINGS_KEYS,
   sharedAlarmSoundPlayer as alarmSoundPlayer,
@@ -11968,9 +11969,13 @@ function initAiTranslatorPanel() {
       if (isModel && msg.proposal && Array.isArray(msg.proposal.actions) && msg.proposal.actions.length > 0) {
         const proposal = msg.proposal;
         const hasDocAction = proposal.actions.some(a => a?.type === "generate_document");
+        const hasPointerAction = proposal.actions.some(a => a?.type === "point_on_screen");
+        const isPointerOnlyProposal =
+          hasPointerAction &&
+          proposal.actions.every(a => a?.type === "point_on_screen");
         const isDocOnlyProposal =
-          hasDocAction &&
-          proposal.actions.every(a => ["generate_document", "select_task", "select_user"].includes(a?.type));
+          (hasDocAction || hasPointerAction) &&
+          proposal.actions.every(a => ["generate_document", "point_on_screen", "select_task", "select_user"].includes(a?.type));
         const cardEl = document.createElement("div");
         cardEl.className = `ai-action-card status-${proposal.status || "pending"}`;
 
@@ -12080,10 +12085,12 @@ function initAiTranslatorPanel() {
         }
 
         const runProposalExecution = async footEl => {
-          const undoBatchId = makeId("undo");
-          workspaceUndoStack.capture(undoBatchId, state);
-          proposal.undoBatchId = undoBatchId;
-          proposal.undone = false;
+          if (!isPointerOnlyProposal) {
+            const undoBatchId = makeId("undo");
+            workspaceUndoStack.capture(undoBatchId, state);
+            proposal.undoBatchId = undoBatchId;
+            proposal.undone = false;
+          }
 
           proposal.status = "running";
           proposal.stepStates = proposal.actions.map(() => "pending");
@@ -12096,6 +12103,7 @@ function initAiTranslatorPanel() {
           let completedCount = 0;
           const createdChainIds = new Set();
           const collectedDocs = [];
+          const collectedPointers = [];
           const results = await executeAiActionPlan(proposal.actions, {
             onStepUpdate: ({ index, status, message }) => {
               proposal.stepStates[index] = status;
@@ -12121,6 +12129,9 @@ function initAiTranslatorPanel() {
               if (out?.generatedDoc) {
                 collectedDocs.push(out.generatedDoc);
               }
+              if (out?.screenPointer) {
+                collectedPointers.push(out.screenPointer);
+              }
               if (out?.createdCardId) {
                 if (out.parentCardId) createdChainIds.add(out.parentCardId);
                 createdChainIds.add(out.createdCardId);
@@ -12145,6 +12156,12 @@ function initAiTranslatorPanel() {
             : results.map(r => r?.generatedDoc).filter(Boolean);
           if (generatedDocs.length > 0) {
             msg.generatedDocs = generatedDocs;
+          }
+          const generatedPointers = collectedPointers.length > 0
+            ? collectedPointers
+            : results.map(r => r?.screenPointer).filter(Boolean);
+          if (generatedPointers.length > 0) {
+            msg.screenPointers = generatedPointers;
           }
           delete proposal.stepStates;
           const okCount = results.filter(r => r?.ok).length;
@@ -12298,6 +12315,39 @@ function initAiTranslatorPanel() {
         });
         row.appendChild(chatDocsWrap);
         revealTargets.push(chatDocsWrap);
+      }
+
+      const messagePointers = Array.isArray(msg.screenPointers) && msg.screenPointers.length > 0
+        ? msg.screenPointers
+        : (msg.proposal?.results || []).map(r => r?.screenPointer).filter(Boolean);
+      if (isModel && messagePointers.length > 0) {
+        const pointersWrap = document.createElement("div");
+        pointersWrap.className = "ai-chat-screen-pointers";
+        messagePointers.forEach(pointerInfo => {
+          const ptrCard = document.createElement("button");
+          ptrCard.type = "button";
+          ptrCard.className = "ai-chat-pointer-card";
+          ptrCard.title = "Clique para destacar novamente na tela";
+
+          const iconWrap = document.createElement("span");
+          iconWrap.className = "ai-chat-pointer-icon";
+          iconWrap.setAttribute("aria-hidden", "true");
+          iconWrap.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5.5"/><circle cx="9" cy="9" r="1.5" fill="currentColor" stroke="none"/><path d="M13.5 13.5 17.5 17.5"/></svg>`;
+
+          const labelEl = document.createElement("span");
+          labelEl.className = "ai-chat-pointer-subtitle";
+          labelEl.textContent = "Mostrar na tela novamente";
+
+          ptrCard.append(iconWrap, labelEl);
+          ptrCard.addEventListener("click", () => {
+            sharedScreenPointerService.replayPointer(pointerInfo).catch(err => {
+              console.warn("Falha ao repetir indicação na tela:", err);
+            });
+          });
+          pointersWrap.appendChild(ptrCard);
+        });
+        row.appendChild(pointersWrap);
+        revealTargets.push(pointersWrap);
       }
 
       if (isModel && msg.questionSet && Array.isArray(msg.questionSet.questions) && msg.questionSet.questions.length > 0) {
@@ -12668,10 +12718,16 @@ function initAiTranslatorPanel() {
       session.title = buildAutoSessionTitle(text, currentAttachments);
     }
 
+    const willCaptureScreen = Boolean(
+      currentMode === "chat" &&
+      (alwaysSeeScreen || shouldAutoCaptureScreen(text, session.messages))
+    );
+
     session.messages.push({
       role: "user",
       text,
-      attachments: currentAttachments
+      attachments: currentAttachments,
+      ...(willCaptureScreen ? { usedScreenCapture: true } : {})
     });
     session.updatedAt = new Date().toISOString();
 
@@ -12680,10 +12736,6 @@ function initAiTranslatorPanel() {
     renderSessionsList();
 
     if (chatInput) chatInput.value = "";
-    const willCaptureScreen = Boolean(
-      currentMode === "chat" &&
-      (alwaysSeeScreen || shouldAutoCaptureScreen(text))
-    );
     const relevantAppAttachments = collectRelevantAppAttachments(state, text, selectedNodeId, 4);
     activeChatThinkingSteps = buildChatThinkingSteps({
       text,
@@ -12705,6 +12757,7 @@ function initAiTranslatorPanel() {
       let promptTokens = 0;
       let completionTokens = 0;
       let totalTokens = 0;
+      let backendScreenTargets = [];
       let estimatedBreakdown = null;
       let loadedModules = ["core"];
       if (invoke) {
@@ -12725,7 +12778,7 @@ function initAiTranslatorPanel() {
               const compressed = await compressImageDataUrl(
                 `data:image/png;base64,${screenBase64}`,
                 "image/png",
-                1280
+                1920
               );
               if (compressed && compressed.data_base64) {
                 screenMime = compressed.mime_type;
@@ -12789,6 +12842,7 @@ function initAiTranslatorPanel() {
           promptTokens = Number(res.prompt_tokens) || 0;
           completionTokens = Number(res.completion_tokens) || 0;
           totalTokens = Number(res.total_tokens) || promptTokens + completionTokens;
+          backendScreenTargets = Array.isArray(res.screen_targets) ? res.screen_targets : [];
         } else {
           reply = String(res || "");
         }
@@ -12801,7 +12855,25 @@ function initAiTranslatorPanel() {
 
       const { cleanText: afterActionsText, proposal: rawProposal } = extractAiActionProposal(String(reply || ""));
       const { cleanText: rawCleanText, questionSet } = extractAiQuestions(afterActionsText);
-      const { proposal, cleanText } = ensureRequestedDocumentAction(text, rawProposal, rawCleanText);
+      let { proposal, cleanText } = ensureRequestedDocumentAction(text, rawProposal, rawCleanText);
+
+      let initialScreenPointers = [];
+      if (backendScreenTargets.length > 0) {
+        try {
+          const pointerInfo = await sharedScreenPointerService.showBackendTargets(backendScreenTargets);
+          if (pointerInfo) {
+            initialScreenPointers = [pointerInfo];
+          }
+        } catch (ptrErr) {
+          console.warn("Falha ao exibir indicação refinada na tela:", ptrErr);
+        }
+        if (proposal && Array.isArray(proposal.actions)) {
+          const remainingActions = proposal.actions.filter(a => a?.type !== "point_on_screen");
+          proposal = remainingActions.length > 0
+            ? { ...proposal, actions: remainingActions }
+            : null;
+        }
+      }
       const cleaned =
         cleanText ||
         (proposal ? proposal.summary : questionSet ? "" : "(No response)");
@@ -12844,7 +12916,8 @@ function initAiTranslatorPanel() {
         tokenMetrics,
         attachments: [],
         proposal: proposal || null,
-        questionSet: questionSet || null
+        questionSet: questionSet || null,
+        ...(initialScreenPointers.length > 0 ? { screenPointers: initialScreenPointers } : {})
       };
       session.messages.push(newAiMsg);
       if (!panel.hidden && currentMode === "chat") {
@@ -13997,6 +14070,14 @@ async function runSingleAiAppAction(action, ctx) {
       };
     }
 
+    case "point_on_screen": {
+      const pointerInfo = await sharedScreenPointerService.pointOnScreen(action);
+      return {
+        screenPointer: pointerInfo,
+        message: "Indicado visualmente na tela"
+      };
+    }
+
     default:
       throw new Error(`Ação não suportada: ${action.type}`);
   }
@@ -14071,10 +14152,10 @@ function ensureRequestedDocumentAction(userPrompt, proposal, cleanText) {
   const nextProposal = proposal
     ? { ...proposal, actions: [...proposal.actions, docAction] }
     : {
-        summary: `Gerar documento ${format.toUpperCase()} da task`,
-        actions: [docAction],
-        status: "pending"
-      };
+      summary: `Gerar documento ${format.toUpperCase()} da task`,
+      actions: [docAction],
+      status: "pending"
+    };
 
   return { proposal: nextProposal, cleanText: sanitizedText };
 }

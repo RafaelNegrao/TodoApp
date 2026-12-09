@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { extractAiActionProposal } from "../src/aiAppAgent.js";
-import { auditWorkspaceConsistency, WorkspaceContextService } from "../src/intelligence/contextService.js";
-import { WorkspaceUndoStack, buildActionPreviewDiffs } from "../src/intelligence/actionPreviewUndo.js";
-import { PersistenceService } from "../src/intelligence/persistenceService.js";
+import { extractAiActionProposal } from "../src/js/ai/aiAppAgent.js";
+import { auditWorkspaceConsistency, WorkspaceContextService } from "../src/js/ai/contextService.js";
+import { WorkspaceUndoStack, buildActionPreviewDiffs } from "../src/js/ai/actionPreviewUndo.js";
+import { PersistenceService } from "../src/js/ai/persistenceService.js";
 import {
   normalizeReminder,
   isReminderDue,
   advanceReminderOccurrence,
   TaskReminderService
-} from "../src/intelligence/reminderService.js";
+} from "../src/js/ai/reminderService.js";
 
 function makeSampleState() {
   return {
@@ -215,7 +215,7 @@ test("TaskReminderService triggers due reminders/alarms, advances repeat schedul
   const winCalls = [];
   const svc = new TaskReminderService({
     getState: () => state,
-    onStateMutated: () => {},
+    onStateMutated: () => { },
     onTrigger: item => triggered.push(item),
     invokeFn: async (cmd, args) => {
       winCalls.push({ cmd, args });

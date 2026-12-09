@@ -1,4 +1,4 @@
-import { decodeTableData } from "./cardTable.js";
+import { decodeTableData } from "../canvas/cardTable.js";
 
 function tryParseBalancedJson(rawJson) {
   const cleaned = String(rawJson || "")
@@ -127,17 +127,17 @@ export function extractAiQuestions(rawText) {
 
         const options = Array.isArray(q?.options)
           ? q.options
-              .map(opt => {
-                if (typeof opt === "string") {
-                  return { label: opt.trim(), value: opt.trim(), description: "", badge: "" };
-                }
-                const label = String(opt?.label || opt?.value || "").trim();
-                const value = String(opt?.value || opt?.label || "").trim();
-                const description = String(opt?.description || "").trim();
-                const badge = String(opt?.badge || "").trim();
-                return label ? { label, value, description, badge } : null;
-              })
-              .filter(Boolean)
+            .map(opt => {
+              if (typeof opt === "string") {
+                return { label: opt.trim(), value: opt.trim(), description: "", badge: "" };
+              }
+              const label = String(opt?.label || opt?.value || "").trim();
+              const value = String(opt?.value || opt?.label || "").trim();
+              const description = String(opt?.description || "").trim();
+              const badge = String(opt?.badge || "").trim();
+              return label ? { label, value, description, badge } : null;
+            })
+            .filter(Boolean)
           : [];
 
         const needsOptions = inferredType === "choice" || inferredType === "checkbox" || inferredType === "chips";
@@ -290,17 +290,60 @@ export function describeAiAction(action) {
       const name = action.fileName || action.title || "documento";
       return `Gerar documento ${fmt}: "${String(name).slice(0, 48)}"`;
     }
+    case "point_on_screen": {
+      const firstLabel = Array.isArray(action.targets)
+        ? action.targets.map(t => t?.label).find(Boolean)
+        : action.label;
+      return firstLabel
+        ? `Indicar na tela: "${String(firstLabel).slice(0, 48)}"`
+        : "Indicar localização visualmente na tela";
+    }
     default:
       return `Executar ${action.type}`;
   }
 }
 
-export function shouldAutoCaptureScreen(promptText) {
+export function shouldAutoCaptureScreen(promptText, recentMessages = []) {
   const text = String(promptText || "").trim();
   if (!text) return false;
-  return /\b(tela|screen|print|screenshot|monitor|janela|window|aparecendo|mostrando|olh[ea]|vej[aa]|ver a tela|vendo|aqui na tela|na minha tela|on my screen|what is this|o que [eé] isso|este erro|esse erro|this error|este campo|esse campo|este bot[aã]o|esse bot[aã]o)\b/i.test(
-    text
-  );
+  if (
+    /\b(tela|screen|print|screenshot|monitor|janela|window|aparecendo|mostrando|olh[ea]|vej[aa]|ver a tela|vendo|aqui na tela|na minha tela|on my screen|what is this|o que [eé] isso|o que [eé] ess[ea]|o que [eé] est[ea]|o que significa ess[ea]|o que est[aá] escrito|l[eê] isso|leia isso|este erro|esse erro|this error|este campo|esse campo|este bot[aã]o|esse bot[aã]o|este menu|esse menu|este [ií]cone|esse [ií]cone|esta aba|essa aba|essa mensagem|esta mensagem|esse aviso|este aviso)\b/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(onde (?:eu\s+)?clico|onde clicar|qual bot[aã]o|em qual (?:bot[aã]o|[ií]cone|menu|aba|op[cç][aã]o)|me mostr[ea] onde|me indiqu[ea]|indiqu[ea] pra mim|apont[ea] pra mim|apont[ea] onde|apont[ea] na|indiqu[ea] na|mostr[ea] na tela|destaqu[ea] na tela|como (?:eu\s+)?fecho isso|como (?:eu\s+)?abro isso|where (?:do i|to) click|point (?:to|on)|show me where)\b/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:onde (?:est[aá]|t[aá]|fica)|cad[eê]|where is)\s+(?:o\s+|a\s+|os\s+|as\s+|este\s+|esse\s+|esta\s+|essa\s+|meu\s+|minha\s+|the\s+|this\s+|that\s+)?(?:bot[aã]o|campo|erro|menu|[ií]cone|aba|op[cç][aã]o|configura[cç][aã]o|configura[cç][oõ]es|settings|link|input|filtro|lista|barra|painel|modal|aviso|alerta|terminal|console|pesquisa|busca|salvar|exportar|fechar|abrir|login|perfil|conta|download|upload|engrenagem|lixeira|button|field|error|icon|tab|option|setting|search)\b/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(recentMessages) && recentMessages.length > 0) {
+    const recentSlice = recentMessages.slice(-4);
+    const recentlyUsedScreen = recentSlice.some(
+      m => m && (m.usedScreenCapture || (Array.isArray(m.screenPointers) && m.screenPointers.length > 0))
+    );
+    if (
+      recentlyUsedScreen &&
+      /\b(onde|clico|clicar|ali|aqui|esse|este|essa|esta|aquele|aquela|lado|cima|baixo|bot[aã]o|[ií]cone|menu|aba|op[cç][aã]o|mostr[ea]|indiqu[ea]|apont[ea]|outro|outra)\b/i.test(
+        text
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function promptReferencesCrossTask(userPrompt = "") {
@@ -713,7 +756,8 @@ export async function executeAiActionPlan(actions, api) {
         results[idx] = {
           ok: true,
           message,
-          ...(outcome?.generatedDoc ? { generatedDoc: outcome.generatedDoc } : {})
+          ...(outcome?.generatedDoc ? { generatedDoc: outcome.generatedDoc } : {}),
+          ...(outcome?.screenPointer ? { screenPointer: outcome.screenPointer } : {})
         };
         api.onStepUpdate?.({ index: idx, status: "done", message, action });
       } catch (err) {

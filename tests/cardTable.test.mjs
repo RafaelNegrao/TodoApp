@@ -16,7 +16,7 @@ import {
   renderCardTableHtml,
   colIndexToLetter,
   cellRefToCoords
-} from "../src/cardTable.js";
+} from "../src/js/canvas/cardTable.js";
 
 test("createDefaultTableData gera tabela 3x3 uniforme sem header", () => {
   const data = createDefaultTableData(3, 3);
