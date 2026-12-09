@@ -2244,14 +2244,6 @@ struct AiChatReply {
     screen_targets: Vec<ScreenPointerTarget>,
 }
 
-#[derive(Serialize)]
-struct LiveCoachReply {
-    text: String,
-    prompt_tokens: u32,
-    completion_tokens: u32,
-    total_tokens: u32,
-}
-
 #[cfg(target_os = "windows")]
 mod win_screen_snapshot {
     use super::encode_base64;
@@ -3052,7 +3044,8 @@ fn compose_modular_chat_system_prompt(
         has_action_module = true;
         sections.push(
             "2D FLOWCHARTS & CONNECTIONS:\n\
-             - Never flatten 2D flowcharts into 1D. Assign each `create_card` a short `refId`, 2D coordinates `gridCol` (0,1,2...) and `gridRow` (0,1,2...), and `connectParent:false`.\n\
+             - Never flatten 2D flowcharts into 1D. Assign each `create_card` a short `refId`, compact 2D coordinates starting at `gridCol:0` (`0,1,2...` without skipping columns) and `gridRow` (`0,1,2...`), and `connectParent:false`.\n\
+             - On a new or empty task (only the root/main card), ALWAYS start the flow connected from the main root card (`fromPort:\"out\"` -> `toPort:\"in\"`) to the entry card(s).\n\
              - Link branches/loops with `connect_cards` using `fromPort`/`toPort` (`top|bottom|in|out`):\n\
                * {\"type\":\"connect_cards\",\"fromCardId\":\"id|refId\",\"toCardId\":\"id|refId\",\"fromPort\":\"out|in|top|bottom\",\"toPort\":\"in|out|top|bottom\",\"fromRow\":0,\"toRow\":0} | {\"type\":\"disconnect_cards\",\"fromCardId\":\"id1\",\"toCardId\":\"id2\"}",
         );
@@ -5050,7 +5043,7 @@ async fn native_screen_recording_stop(
     .map_err(|e| e.to_string())?
 }
 
-const LIVE_COACH_CONTEXT_SECONDS: usize = 8;
+const RECENT_AUDIO_CONTEXT_SECONDS: usize = 8;
 
 fn append_recent_audio_samples(queue: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32]) {
     if samples.is_empty() {
@@ -5058,7 +5051,7 @@ fn append_recent_audio_samples(queue: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32
     }
     if let Ok(mut recent) = queue.lock() {
         recent.extend(samples.iter().copied());
-        let max_samples = TARGET_SAMPLE_RATE as usize * LIVE_COACH_CONTEXT_SECONDS;
+        let max_samples = TARGET_SAMPLE_RATE as usize * RECENT_AUDIO_CONTEXT_SECONDS;
         let excess = recent.len().saturating_sub(max_samples);
         recent.drain(..excess);
     }
@@ -5290,7 +5283,7 @@ fn ai_audio_capture_start(state: State<'_, AiAudioCaptureState>) -> Result<(), S
     let running = Arc::new(AtomicBool::new(true));
     let mic_samples = Arc::new(Mutex::new(Vec::with_capacity(TARGET_SAMPLE_RATE as usize * 15)));
     let sys_samples = Arc::new(Mutex::new(Vec::with_capacity(TARGET_SAMPLE_RATE as usize * 15)));
-    let recent_capacity = TARGET_SAMPLE_RATE as usize * LIVE_COACH_CONTEXT_SECONDS;
+    let recent_capacity = TARGET_SAMPLE_RATE as usize * RECENT_AUDIO_CONTEXT_SECONDS;
     let recent_mic_samples = Arc::new(Mutex::new(VecDeque::with_capacity(recent_capacity)));
     let recent_sys_samples = Arc::new(Mutex::new(VecDeque::with_capacity(recent_capacity)));
     let chunk_start = Arc::new(Mutex::new(Instant::now()));
@@ -5371,38 +5364,6 @@ fn drain_ai_audio_capture(
         return Ok((m, s));
     }
     Ok((Vec::new(), Vec::new()))
-}
-
-fn snapshot_recent_ai_audio_capture(
-    state: &State<'_, AiAudioCaptureState>,
-) -> Result<(Vec<f32>, Vec<f32>), String> {
-    let guard = state.0.lock().map_err(|_| "Audio capture lock poisoned".to_string())?;
-    let Some(active) = guard.as_ref() else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-
-    let mic = active
-        .recent_mic_samples
-        .lock()
-        .map(|samples| samples.iter().copied().collect())
-        .unwrap_or_default();
-    let sys = active
-        .recent_sys_samples
-        .lock()
-        .map(|samples| samples.iter().copied().collect())
-        .unwrap_or_default();
-
-    if let Ok(mut samples) = active.mic_samples.lock() {
-        samples.clear();
-    }
-    if let Ok(mut samples) = active.sys_samples.lock() {
-        samples.clear();
-    }
-    if let Ok(mut clock) = active.chunk_start.lock() {
-        *clock = Instant::now();
-    }
-
-    Ok((mic, sys))
 }
 
 #[derive(Serialize)]
@@ -5602,174 +5563,6 @@ async fn ai_audio_capture_stop_and_transcribe(
     fallback_audio_base64: Option<String>,
 ) -> Result<AiTranscribeReply, String> {
     ai_audio_capture_flush_and_transcribe(state, true, fallback_mime_type, fallback_audio_base64).await
-}
-
-#[tauri::command]
-async fn ai_live_coach_flush_and_advise(
-    state: State<'_, AiAudioCaptureState>,
-    api_key: Option<String>,
-    recent_context: Option<String>,
-    stop: bool,
-    immediate: bool,
-    output_mode: String,
-) -> Result<Option<LiveCoachReply>, String> {
-    if stop {
-        let _ = drain_ai_audio_capture(&state, true)?;
-        return Ok(None);
-    }
-    let (mic_vec, sys_vec) = if immediate {
-        snapshot_recent_ai_audio_capture(&state)?
-    } else {
-        drain_ai_audio_capture(&state, false)?
-    };
-
-    let mic_peak = mic_vec.iter().fold(0.0_f32, |acc, &x| acc.max(x.abs()));
-    let sys_peak = sys_vec.iter().fold(0.0_f32, |acc, &x| acc.max(x.abs()));
-    let min_samples = (TARGET_SAMPLE_RATE as usize * 2) / 5; // >= 0.4s
-
-    let has_other = sys_vec.len() >= min_samples && sys_peak >= 0.003;
-    let raw_has_user = mic_vec.len() >= min_samples && mic_peak >= 0.010;
-    // Evita eco fraco de alto-falante vazando no microfone quando a outra pessoa fala alto
-    let has_user = raw_has_user && (!has_other || mic_peak >= sys_peak * 0.28);
-
-    if !has_other && !has_user {
-        return Ok(None);
-    }
-
-    let (key, all_models) = resolve_gemini_key_and_models(api_key)?;
-    let audio_models: Vec<String> = all_models
-        .into_iter()
-        .filter(|m| !m.starts_with("gemma-"))
-        .collect();
-    if audio_models.is_empty() {
-        return Err("Nenhum modelo Gemini com suporte a áudio disponível.".to_string());
-    }
-
-    let sys_b64 = if has_other {
-        Some(encode_base64(&encode_wav_16khz_mono(Vec::new(), sys_vec)))
-    } else {
-        None
-    };
-    let mic_b64 = if has_user {
-        Some(encode_base64(&encode_wav_16khz_mono(mic_vec, Vec::new())))
-    } else {
-        None
-    };
-    let context_str = recent_context.unwrap_or_default().trim().to_string();
-    let translation_only = output_mode == "translation";
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut parts: Vec<serde_json::Value> = Vec::new();
-
-        if let Some(other_audio) = sys_b64 {
-            let prompt = if translation_only {
-                let urgency = if immediate {
-                    "\nHELP NOW: translate the latest audible words immediately; do not wait for more context."
-                } else {
-                    ""
-                };
-                format!(
-                    "You are a real-time interpreter for a Brazilian Portuguese speaker.\n\
-                     Translate ONLY the OTHER PERSON's audible speech into natural Brazilian Portuguese. Preserve the meaning and relevant details; do not summarize, explain, transcribe in English, or suggest a reply. Ignore the user's microphone except as context.\n\
-                     Recent context:\n{context_str}\n\
-                     Return ONLY valid JSON (no markdown fences) using this schema:\n\
-                     {{\"skip\":false,\"heardSummary\":\"Resumo muito curto em PT-BR da fala\",\"translation\":\"Tradução fiel e natural da fala para PT-BR\",\"userContext\":\"\",\"suggestions\":[],\"tip\":\"\"}}\n\
-                     If there is no clear speech from the other person, return {{\"skip\":true,\"userContext\":\"\"}}.\n\
-                     {urgency}"
-                )
-            } else {
-                let urgency = if immediate {
-                    "\nHELP NOW: focus on the other person's most recent words in this audio and provide one concise, ready-to-say response as quickly as possible. Do not wait for more context."
-                } else {
-                    ""
-                };
-                format!(
-                    "You are a real-time English conversation teacher & meeting coach helping a Brazilian Portuguese speaker during a live call.\n\
-                 You will receive SEPARATE labeled audio channels:\n\
-                 - AUDIO_OTHER_PERSON: the other person speaking on the PC/call. ONLY help the user respond to AUDIO_OTHER_PERSON.\n\
-                 - AUDIO_USER (optional): the user speaking into their own microphone. NEVER suggest replying to AUDIO_USER; use it strictly as conversation memory/context.\n\
-                 DO NOT output a verbatim transcript.\n\
-                 Recent conversation memory:\n{context_str}\n\n\
-                 Rules:\n\
-                 1. If AUDIO_OTHER_PERSON has only silence, noise, or nothing actionable to respond to, return EXACTLY: {{\"skip\":true,\"userContext\":\"optional 1-sentence PT-BR summary if AUDIO_USER spoke, else empty\"}}\n\
-                 2. Otherwise, return ONLY valid JSON (no markdown fences) with this exact schema:\n\
-                 {{\"skip\":false,\"heardSummary\":\"Resumo objetivo em PT-BR (1 frase) do que a OUTRA PESSOA acabou de explicar ou perguntar\",\"userContext\":\"Resumo curto em PT-BR do que o usuário disse se AUDIO_USER estiver presente, senão string vazia\",\"suggestions\":[{{\"tone\":\"Natural\",\"en\":\"A complete, specific, natural 1-2 sentence English response (15-28 words) that directly references what they just said and keeps the conversation flowing\",\"pt\":\"Tradução fiel em PT-BR\"}},{{\"tone\":\"Formal\",\"en\":\"A polished, articulate 1-2 sentence English response (18-32 words) suitable for a professional or formal exchange on the exact topic being discussed\",\"pt\":\"Tradução fiel em PT-BR\"}}],\"tip\":\"Dica rápida de professor em PT-BR (opcional, 1 frase curta explicando uma expressão útil usada acima)\"}}\n\
-                 3. NEVER give generic 2-5 word clichés like 'Sounds good!', 'That's interesting!', or 'I agree.'. Every suggestion MUST be a full, specific, ready-to-speak response tailored to the exact details heard in AUDIO_OTHER_PERSON and the conversation memory.\n\
-                 {urgency}"
-                )
-            };
-            parts.push(serde_json::json!({ "text": prompt }));
-            parts.push(serde_json::json!({ "text": "AUDIO_OTHER_PERSON:" }));
-            parts.push(serde_json::json!({
-                "inlineData": {
-                    "mimeType": "audio/wav",
-                    "data": other_audio
-                }
-            }));
-            if let Some(user_audio) = mic_b64 {
-                parts.push(serde_json::json!({ "text": "AUDIO_USER (context only, do NOT reply to this):" }));
-                parts.push(serde_json::json!({
-                    "inlineData": {
-                        "mimeType": "audio/wav",
-                        "data": user_audio
-                    }
-                }));
-            }
-        } else if let Some(user_audio) = mic_b64 {
-            let prompt = if translation_only {
-                format!(
-                    "You are a real-time interpreter. The audio contains only the user's microphone and no audio from the other person, so there is nothing to translate. Return ONLY {{\"skip\":true,\"userContext\":\"\"}}."
-                )
-            } else if immediate && !context_str.is_empty() {
-                format!(
-                    "You are an instant live English response coach.\n\
-                     Recent conversation memory:\n{context_str}\n\n\
-                     HELP NOW: use the latest statement or question from the OTHER PERSON in the recent conversation memory and immediately prepare one concise, ready-to-say English response. The attached audio is only the user speaking; do not answer or quote it. Return ONLY valid JSON (no markdown fences) using this schema:\n\
-                     {{\"skip\":false,\"heardSummary\":\"Resumo em PT-BR do último ponto dito pela outra pessoa\",\"userContext\":\"Resumo curto em PT-BR do que o usuário está dizendo agora\",\"suggestions\":[{{\"tone\":\"Natural\",\"en\":\"Resposta curta, natural e pronta para falar\",\"pt\":\"Tradução em PT-BR\"}},{{\"tone\":\"Formal\",\"en\":\"Resposta curta e profissional pronta para falar\",\"pt\":\"Tradução em PT-BR\"}}],\"tip\":\"\"}}\n\
-                     If there is no statement from the other person in the recent conversation memory, return {{\"skip\":true,\"userContext\":\"Resumo curto em PT-BR do que o usuário está dizendo agora\"}}."
-                )
-            } else {
-                format!(
-                    "You are silently tracking conversation memory for a live English coach.\n\
-                     This audio is ONLY the USER speaking into their own microphone (NOT the other person).\n\
-                     Recent conversation memory:\n{context_str}\n\n\
-                     Return ONLY valid JSON (no markdown fences):\n\
-                     {{\"skip\":true,\"userContext\":\"1 short sentence in PT-BR summarizing what the user just said (or empty string if only noise/breathing)\"}}\n\
-                     NEVER set skip to false here."
-                )
-            };
-            parts.push(serde_json::json!({ "text": prompt }));
-            parts.push(serde_json::json!({
-                "inlineData": {
-                    "mimeType": "audio/wav",
-                    "data": user_audio
-                }
-            }));
-        } else {
-            return Ok(None);
-        }
-
-        let payload = serde_json::json!({
-            "contents": [{
-                "role": "user",
-                "parts": parts
-            }],
-            "generationConfig": {
-                "temperature": 0.3
-            }
-        });
-
-        let (text, _model, usage) =
-            execute_gemini_fast_payload_with_model(&key, &audio_models, payload, false)?;
-        Ok(Some(LiveCoachReply {
-            text,
-            prompt_tokens: usage.prompt_tokens,
-            completion_tokens: usage.completion_tokens,
-            total_tokens: usage.total_tokens,
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 async fn transcribe_audio_gemini_with_usage(
@@ -7967,7 +7760,6 @@ fn main() {
             ai_audio_capture_flush_and_transcribe,
             ai_audio_capture_stop_and_transcribe,
             ai_audio_capture_stop_and_analyze,
-            ai_live_coach_flush_and_advise,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TODOCompanion");

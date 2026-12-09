@@ -19,9 +19,7 @@ export const SETTINGS_KEYS = Object.freeze({
   TRANSLATOR_MODE: "todocompanion.settings.translatorMode",
   OPERATOR_PROFILE: "todocompanion.settings.aiOperatorProfile",
   SCREEN_SHARE_PROTECTION: "todocompanion.settings.hideFromScreenShare",
-  TASKS_STATUS_FILTER: "todocompanion.settings.tasksStatusFilter",
-  LIVE_COACH_MODE: "todocompanion.settings.liveCoachMode",
-  LIVE_COACH_OUTPUT_MODE: "todocompanion.settings.liveCoachOutputMode"
+  TASKS_STATUS_FILTER: "todocompanion.settings.tasksStatusFilter"
 });
 
 const OPERATOR_PROFILE_MAX_LEN = 100;

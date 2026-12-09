@@ -25,7 +25,7 @@ A maior atualização recente foi a chegada de um **agente de IA** que realmente
 - **Mão na massa no seu workspace** — cria e atualiza tarefas, cards, tabelas e fluxogramas direto no canva a partir da conversa.
 - **Olha sua tela e aponta onde está** — quando você pede ajuda com algo que está aberto no computador, ele enxerga a tela e destaca visualmente, direto no monitor, onde clicar ou onde está o erro.
 - **Gera documentos prontos** — transforma suas notas e fluxos em PDF, Excel, Word ou PowerPoint em segundos.
-- **Tradutor e Live Coach** — traduz textos na hora e acompanha reuniões em inglês dando sugestões em tempo real.
+- **Tradutor instantâneo** — traduz textos na hora entre português e inglês com ajuste de tom.
 
 ## O que mais tem por aqui
 

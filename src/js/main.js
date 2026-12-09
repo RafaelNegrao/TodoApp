@@ -22,7 +22,6 @@ import {
   getSelectedAiIconStyle,
   getSelectedAiIconColor
 } from "./canvas/grokDodecahedronLoader.js";
-import { LiveEnglishCoachController } from "./ai/liveCoach.js";
 import {
   extractAiActionProposal,
   extractAiQuestions,
@@ -10139,9 +10138,6 @@ function initAiTranslatorPanel() {
 
   const chatMessagesEl = document.getElementById("aiChatMessages");
   const regularChatViewEl = document.getElementById("aiRegularChatView");
-  const liveCoachViewEl = document.getElementById("aiLiveCoachView");
-  const liveCoachMessagesEl = document.getElementById("aiLiveCoachMessages");
-  const liveCoachThinkingCanvas = document.getElementById("aiLiveCoachThinkingCanvas");
   const chatDropOverlay = document.getElementById("aiChatDropOverlay");
   const chatForm = document.getElementById("aiChatForm");
   const chatPendingListEl = document.getElementById("aiChatPendingList");
@@ -10149,24 +10145,6 @@ function initAiTranslatorPanel() {
   const chatFileInput = document.getElementById("aiChatFileInput");
   const chatAttachBtn = document.getElementById("aiChatAttachBtn");
   const chatSendBtn = document.getElementById("aiChatSendBtn");
-  const liveCoachBtn = document.getElementById("aiLiveCoachBtn");
-  const liveCoachStatusEl = document.getElementById("aiLiveCoachStatus");
-  const liveCoachNowBtn = document.getElementById("aiLiveCoachNowBtn");
-  const liveCoachStopBtn = document.getElementById("aiLiveCoachStopBtn");
-  const liveCoachMenuTrigger = document.getElementById("aiLiveCoachMenuTrigger");
-  const liveCoachMenu = document.getElementById("aiLiveCoachMenu");
-  const liveCoachToneSection = document.getElementById("aiLiveCoachToneSection");
-  const liveCoachModeEl = document.getElementById("aiLiveCoachMode");
-  const liveCoachOutputModeEl = document.getElementById("aiLiveCoachOutputMode");
-  const liveCoachTokenCountEl = document.getElementById("aiLiveCoachTokenCount");
-  let liveCoachTokenTotal = 0;
-  let liveCoachAdviceHistory = [];
-  let liveCoachOutputMode = localStorage.getItem(SETTINGS_KEYS.LIVE_COACH_OUTPUT_MODE) === "reply"
-    ? "reply"
-    : "translation";
-  let liveCoachMode = localStorage.getItem(SETTINGS_KEYS.LIVE_COACH_MODE) === "formal"
-    ? "formal"
-    : "natural";
   const chatNewPillBtn = document.getElementById("aiChatNewPill");
   let unreadBelowCount = 0;
 
@@ -10320,9 +10298,6 @@ function initAiTranslatorPanel() {
     : null;
   topbarGrokLoader?.start();
   let chatGrokLoader = null;
-  let liveCoachGrokLoader = null;
-  let liveCoachAudioLevelTimer = 0;
-  let liveCoachIsBusy = false;
   const chatThinkingCycler = new ThinkingPhraseCycler(AI_CHAT_THINKING_PHRASES, {
     intervalMs: 3800,
     startRandom: false,
@@ -11670,132 +11645,6 @@ function initAiTranslatorPanel() {
     activeTypingRaf = requestAnimationFrame(step);
   }
 
-  function buildCoachAdviceCard(advice, { animate = false, timestamp = null } = {}) {
-    const coachCard = document.createElement("div");
-    coachCard.className = "ai-coach-card";
-    if (liveCoachOutputMode === "translation") {
-      coachCard.classList.add("ai-coach-translation-card");
-      if (!animate) coachCard.style.animation = "none";
-      const label = document.createElement("span");
-      label.className = "ai-coach-translation-label";
-      label.textContent = "Translation";
-      const translation = document.createElement("div");
-      translation.className = "ai-coach-translation";
-      translation.textContent = advice.translation || "No translation was detected.";
-      coachCard.append(label, translation);
-      if (timestamp) {
-        const timeDate = new Date(timestamp);
-        if (!Number.isNaN(timeDate.getTime())) {
-          const timeEl = document.createElement("span");
-          timeEl.className = "ai-coach-time";
-          timeEl.textContent = timeDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-          coachCard.appendChild(timeEl);
-        }
-      }
-      return coachCard;
-    }
-    if (!animate) {
-      coachCard.style.animation = "none";
-    }
-
-    if (advice.heardSummary || timestamp) {
-      const headEl = document.createElement("div");
-      headEl.className = "ai-coach-head";
-
-      const summaryEl = document.createElement("div");
-      summaryEl.className = "ai-coach-summary";
-      summaryEl.innerHTML = `<span class="ai-coach-summary-dot" aria-hidden="true"></span><span>${escapeHtml(advice.heardSummary || "Live Coach")}</span>`;
-      headEl.appendChild(summaryEl);
-
-      const timeDate = timestamp ? new Date(timestamp) : new Date();
-      if (!Number.isNaN(timeDate.getTime())) {
-        const timeEl = document.createElement("span");
-        timeEl.className = "ai-coach-time";
-        const hh = String(timeDate.getHours()).padStart(2, "0");
-        const mm = String(timeDate.getMinutes()).padStart(2, "0");
-        timeEl.textContent = `${hh}:${mm}`;
-        headEl.appendChild(timeEl);
-      }
-
-      coachCard.appendChild(headEl);
-    }
-
-    if (Array.isArray(advice.suggestions) && advice.suggestions.length > 0) {
-      const sugWrap = document.createElement("div");
-      sugWrap.className = "ai-coach-suggestions";
-      const visibleSuggestions = advice.suggestions.filter(sug => {
-        const tone = String(sug.tone || "").trim().toLowerCase();
-        if (liveCoachMode === "formal") {
-          return tone.includes("formal") || tone.includes("detailed") || tone.includes("professional");
-        }
-        return !tone.includes("formal") && !tone.includes("detailed") && !tone.includes("professional");
-      });
-      (visibleSuggestions.length ? visibleSuggestions : advice.suggestions).forEach(sug => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "ai-coach-suggestion-btn";
-        btn.title = "Click to copy English reply";
-        btn.innerHTML = `
-          <span class="ai-coach-en-row">
-            <span class="ai-coach-en">${escapeHtml(sug.en)}</span>
-            <span class="ai-coach-tone-badge">${escapeHtml(sug.tone || "Natural")}</span>
-          </span>
-          ${sug.pt ? `<span class="ai-coach-pt">${escapeHtml(sug.pt)}</span>` : ""}
-        `;
-        btn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(sug.en);
-            const badge = btn.querySelector(".ai-coach-tone-badge");
-            if (badge) {
-              const prev = badge.textContent;
-              badge.textContent = "Copied ✓";
-              window.setTimeout(() => {
-                badge.textContent = prev;
-              }, 1200);
-            }
-          } catch (_) { }
-        });
-        sugWrap.appendChild(btn);
-      });
-      coachCard.appendChild(sugWrap);
-    }
-
-    if (advice.tip) {
-      const tipEl = document.createElement("div");
-      tipEl.className = "ai-coach-tip";
-      tipEl.textContent = advice.tip;
-      coachCard.appendChild(tipEl);
-    }
-
-    return coachCard;
-  }
-
-  function appendCoachAdviceWithoutFlicker(advice, timestamp) {
-    if (!liveCoachMessagesEl) return;
-    liveCoachAdviceHistory.push({ advice, timestamp });
-    if (liveCoachAdviceHistory.length > 60) {
-      liveCoachAdviceHistory = liveCoachAdviceHistory.slice(-60);
-      const firstRow = liveCoachMessagesEl.querySelector(".ai-chat-msg");
-      if (firstRow) firstRow.remove();
-    }
-    const row = document.createElement("div");
-    row.className = "ai-chat-msg ai";
-    row.appendChild(buildCoachAdviceCard(advice, { animate: true, timestamp }));
-    liveCoachMessagesEl.appendChild(row);
-    liveCoachMessagesEl.scrollTop = liveCoachMessagesEl.scrollHeight;
-  }
-
-  function renderLiveCoachAdviceHistory() {
-    if (!liveCoachMessagesEl) return;
-    liveCoachMessagesEl.querySelectorAll(".ai-chat-msg").forEach(row => row.remove());
-    liveCoachAdviceHistory.forEach(({ advice, timestamp }) => {
-      const row = document.createElement("div");
-      row.className = "ai-chat-msg ai";
-      row.appendChild(buildCoachAdviceCard(advice, { animate: false, timestamp }));
-      liveCoachMessagesEl.appendChild(row);
-    });
-  }
-
   function renderChatMessages() {
     if (!chatMessagesEl) return;
     unreadBelowCount = 0;
@@ -11808,7 +11657,7 @@ function initAiTranslatorPanel() {
     }
     chatMessagesEl.innerHTML = "";
     const session = getActiveSession();
-    const messages = (session.messages || []).filter(message => !message.coachAdvice);
+    const messages = session.messages || [];
 
     if (!messages.length) {
       if (chatModelBtn && selectedChatModel === "auto") {
@@ -12102,8 +11951,16 @@ function initAiTranslatorPanel() {
 
           let completedCount = 0;
           const createdChainIds = new Set();
+          const createdCardIds = new Set();
           const collectedDocs = [];
           const collectedPointers = [];
+          const initialNodeCount = activeBoard()?.nodes?.length ?? 0;
+          const hasCreateTask = proposal.actions.some(a => a?.type === "create_task");
+          const gridColsInPlan = proposal.actions
+            .filter(a => (a?.type === "create_card" || a?.type === "create_table_card") && a?.gridCol != null)
+            .map(a => Math.max(0, Number(a.gridCol) || 0));
+          const minGridCol = gridColsInPlan.length > 0 ? Math.min(...gridColsInPlan) : 0;
+
           const results = await executeAiActionPlan(proposal.actions, {
             onStepUpdate: ({ index, status, message }) => {
               proposal.stepStates[index] = status;
@@ -12122,6 +11979,9 @@ function initAiTranslatorPanel() {
               }
             },
             runAction: async (action, ctx) => {
+              if (ctx && ctx.minGridCol === undefined) {
+                ctx.minGridCol = minGridCol;
+              }
               if (!isDocOnlyProposal) {
                 await new Promise(resolve => setTimeout(resolve, 180));
               }
@@ -12135,6 +11995,7 @@ function initAiTranslatorPanel() {
               if (out?.createdCardId) {
                 if (out.parentCardId) createdChainIds.add(out.parentCardId);
                 createdChainIds.add(out.createdCardId);
+                createdCardIds.add(out.createdCardId);
                 triggerAiCardBirthHighlight(out.createdCardId);
                 focusNodesChainAnimated([...createdChainIds], { maxZoom: 1.06, padding: 88, durationMs: 440 });
               }
@@ -12144,6 +12005,13 @@ function initAiTranslatorPanel() {
               return out;
             }
           });
+
+          const wasFreshTask = hasCreateTask || initialNodeCount <= 1;
+          const boardAfterPlan = activeBoard();
+          if (boardAfterPlan && createdCardIds.size > 0) {
+            const rootId = finalizeAiGeneratedFlow(boardAfterPlan, createdCardIds, { wasFreshTask });
+            if (rootId) createdChainIds.add(rootId);
+          }
 
           if (createdChainIds.size > 0) {
             focusNodesChainAnimated([...createdChainIds], { maxZoom: 1.04, padding: 96, durationMs: 560 });
@@ -12658,19 +12526,8 @@ function initAiTranslatorPanel() {
         revealTargets.push(qCard);
       }
 
-      if (isModel && msg.coachAdvice) {
-        const coachCard = buildCoachAdviceCard(msg.coachAdvice, {
-          animate: false,
-          timestamp: msg.createdAt || null
-        });
-        row.appendChild(coachCard);
-        revealTargets.push(coachCard);
-      }
-
-      if (!msg.coachAdvice) {
-        row.appendChild(actions);
-        revealTargets.push(actions);
-      }
+      row.appendChild(actions);
+      revealTargets.push(actions);
       chatMessagesEl.appendChild(row);
 
       if (shouldAnimateTyping && bubbleEl) {
@@ -12978,222 +12835,6 @@ function initAiTranslatorPanel() {
     }
   }
 
-  function setLiveCoachIcon(active) {
-    if (!liveCoachBtn) return;
-    liveCoachBtn.innerHTML = active
-      ? `<svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M11 3C11 7.97 15.03 12 20 12C15.03 12 11 16.03 11 21C11 16.03 6.97 12 2 12C6.97 12 11 7.97 11 3Z"/>
-          <path d="M19 2C19 4.21 20.79 6 23 6C20.79 6 19 7.79 19 10C19 7.79 17.21 6 15 6C17.21 6 19 4.21 19 2Z"/>
-        </svg><span>Live Coach</span>`
-      : `<svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-          <path d="M12 19v3"/>
-        </svg><span>Live Coach</span>`;
-  }
-
-  const liveCoach = new LiveEnglishCoachController({
-    invoke,
-    getApiKey: () => localStorage.getItem(GEMINI_API_KEY_STORAGE) || null,
-    getOutputMode: () => liveCoachOutputMode,
-    onUsage: usage => {
-      liveCoachTokenTotal += Number(usage?.totalTokens) || 0;
-      if (liveCoachTokenCountEl) {
-        liveCoachTokenCountEl.textContent = `${liveCoachTokenTotal.toLocaleString()} tokens`;
-      }
-    },
-    onStatusChange: ({ active, busy, label }) => {
-      if (liveCoachBtn) {
-        liveCoachBtn.classList.toggle("is-live", active);
-        liveCoachBtn.setAttribute("aria-pressed", String(active));
-        setLiveCoachIcon(active);
-      }
-      if (liveCoachViewEl && regularChatViewEl) {
-        const entering = active && liveCoachViewEl.hidden;
-        liveCoachViewEl.hidden = !active;
-        regularChatViewEl.hidden = active;
-        if (entering) {
-          liveCoachAdviceHistory = [];
-          renderLiveCoachAdviceHistory();
-          liveCoachMessagesEl.scrollTop = 0;
-          if (liveCoachThinkingCanvas) {
-            liveCoachGrokLoader?.stop();
-            liveCoachGrokLoader = new GrokDodecahedronRenderer(liveCoachThinkingCanvas, {
-              size: 72,
-              speed: 1,
-              intensity: 0.85,
-              colorRgb: null
-            });
-            liveCoachGrokLoader.start();
-          }
-          if (!liveCoachAudioLevelTimer && invoke) {
-            let liveCoachHearingUntil = 0;
-            liveCoachAudioLevelTimer = window.setInterval(async () => {
-              if (!liveCoachGrokLoader || liveCoachIsBusy) return;
-              try {
-                const level = Number(await invoke("ai_audio_capture_level")) || 0;
-                const now = Date.now();
-                if (level >= 0.025) {
-                  liveCoachHearingUntil = now + 500;
-                }
-                const isHearing = now < liveCoachHearingUntil;
-                const hearingRgb =
-                  document.documentElement?.dataset?.theme === "light-claude"
-                    ? "22, 163, 74"
-                    : "74, 222, 128";
-                if (isHearing) {
-                  liveCoachGrokLoader.setState({
-                    speed: 1.55 + Math.min(1, level) * 1.1,
-                    intensity: 1,
-                    colorRgb: hearingRgb
-                  });
-                } else {
-                  liveCoachGrokLoader.setState({
-                    speed: 1,
-                    intensity: 0.85,
-                    colorRgb: null
-                  });
-                }
-              } catch (_) { }
-            }, 100);
-          }
-        } else if (!active) {
-          if (liveCoachAudioLevelTimer) {
-            window.clearInterval(liveCoachAudioLevelTimer);
-            liveCoachAudioLevelTimer = 0;
-          }
-          if (liveCoachGrokLoader) {
-            liveCoachGrokLoader.stop();
-            liveCoachGrokLoader = null;
-          }
-        }
-      }
-      liveCoachIsBusy = Boolean(active && busy);
-      if (liveCoachStatusEl && label) {
-        liveCoachStatusEl.textContent = label;
-      }
-      if (!active) {
-        setLiveCoachMenuOpen(false);
-      }
-      if (active && liveCoachGrokLoader) {
-        if (busy) {
-          liveCoachGrokLoader.setState({
-            speed: 1.9,
-            intensity: 1,
-            colorRgb: null
-          });
-        } else {
-          liveCoachGrokLoader.setState({
-            speed: 1,
-            intensity: 0.85,
-            colorRgb: null
-          });
-        }
-        if (liveCoachThinkingCanvas) {
-          liveCoachThinkingCanvas.title = label || (busy ? "Analyzing..." : "Listening...");
-        }
-      }
-    },
-    onAdvice: advice => {
-      const nowIso = new Date().toISOString();
-      appendCoachAdviceWithoutFlicker(advice, nowIso);
-    },
-    onError: errMsg => {
-      if (liveCoachStatusEl) {
-        liveCoachStatusEl.textContent = `Error: ${errMsg.slice(0, 80)}`;
-      }
-    }
-  });
-
-  liveCoachBtn?.addEventListener("click", () => {
-    if (!liveCoach.active) {
-      liveCoachTokenTotal = 0;
-      if (liveCoachTokenCountEl) liveCoachTokenCountEl.textContent = "0 tokens";
-    }
-    liveCoach.toggle();
-  });
-
-  liveCoachNowBtn?.addEventListener("click", () => {
-    liveCoach.flushNow({ immediate: true });
-  });
-
-  liveCoachStopBtn?.addEventListener("click", () => {
-    setLiveCoachMenuOpen(false);
-    liveCoach.stop();
-  });
-
-  function syncLiveCoachModeUi() {
-    liveCoachModeEl?.querySelectorAll("[data-coach-mode]").forEach(btn => {
-      const active = btn.dataset.coachMode === liveCoachMode;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", String(active));
-    });
-  }
-
-  function syncLiveCoachOutputModeUi() {
-    liveCoachOutputModeEl?.querySelectorAll("[data-output-mode]").forEach(btn => {
-      const active = btn.dataset.outputMode === liveCoachOutputMode;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", String(active));
-    });
-    if (liveCoachToneSection) {
-      liveCoachToneSection.hidden = liveCoachOutputMode !== "reply";
-    }
-  }
-
-  function setLiveCoachMenuOpen(open) {
-    if (!liveCoachMenu || !liveCoachMenuTrigger) return;
-    liveCoachMenu.hidden = !open;
-    liveCoachMenuTrigger.setAttribute("aria-expanded", String(open));
-  }
-
-  liveCoachMenuTrigger?.addEventListener("click", () => {
-    setLiveCoachMenuOpen(Boolean(liveCoachMenu?.hidden));
-  });
-  document.addEventListener("pointerdown", event => {
-    if (
-      liveCoachMenu &&
-      !liveCoachMenu.hidden &&
-      !liveCoachMenu.contains(event.target) &&
-      !liveCoachMenuTrigger?.contains(event.target)
-    ) {
-      setLiveCoachMenuOpen(false);
-    }
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && liveCoachMenu && !liveCoachMenu.hidden) {
-      setLiveCoachMenuOpen(false);
-      liveCoachMenuTrigger?.focus();
-    }
-  });
-
-  syncLiveCoachModeUi();
-  syncLiveCoachOutputModeUi();
-  liveCoachModeEl?.querySelectorAll("[data-coach-mode]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const mode = btn.dataset.coachMode === "formal" ? "formal" : "natural";
-      if (mode === liveCoachMode) return;
-      liveCoachMode = mode;
-      persistenceService.saveSetting(SETTINGS_KEYS.LIVE_COACH_MODE, mode);
-      syncLiveCoachModeUi();
-      renderLiveCoachAdviceHistory();
-      setLiveCoachMenuOpen(false);
-    });
-  });
-  liveCoachOutputModeEl?.querySelectorAll("[data-output-mode]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const mode = btn.dataset.outputMode === "reply" ? "reply" : "translation";
-      if (mode === liveCoachOutputMode) return;
-      liveCoachOutputMode = mode;
-      persistenceService.saveSetting(SETTINGS_KEYS.LIVE_COACH_OUTPUT_MODE, mode);
-      syncLiveCoachOutputModeUi();
-      liveCoachAdviceHistory = [];
-      liveCoachMessagesEl?.querySelectorAll(".ai-chat-msg").forEach(row => row.remove());
-      setLiveCoachMenuOpen(false);
-      liveCoach.flushNow({ immediate: true });
-    });
-  });
-
   chatSendBtn?.addEventListener("click", event => {
     if (chatBusy) {
       event.preventDefault();
@@ -13386,6 +13027,98 @@ function findFreeCardPosition(board, startX, startY, w = MIN_CARD_WIDTH, h = 144
     }
   }
   return { x, y };
+}
+
+function computeAiCardPlacement(board, action, parentId, cardW, cardH, ctx) {
+  const GRID = 24;
+  const COL_GAP = 72;
+  const ROW_GAP = 48;
+  const hasGridCoords = action?.gridCol != null || action?.gridRow != null;
+  const rootNode = board?.nodes?.[0] || null;
+
+  if (hasGridCoords) {
+    const anchor = rootNode || { x: 96, y: 120, w: MIN_CARD_WIDTH, h: 96 };
+    const rawCol = Math.max(0, Number(action.gridCol) || 0);
+    const colOffset = Number.isFinite(ctx?.minGridCol) ? ctx.minGridCol : 0;
+    const col = Math.max(0, rawCol - colOffset);
+    const row = Math.max(0, Number(action.gridRow) || 0);
+    const colStep = Math.max(MIN_CARD_WIDTH, cardW) + COL_GAP;
+    const rowStep = Math.max(DEFAULT_CARD_HEIGHT, cardH) + ROW_GAP;
+    const baseX = anchor.x + (anchor.w || MIN_CARD_WIDTH) + COL_GAP;
+    const baseY = anchor.y;
+    const gx = Math.round((baseX + col * colStep) / GRID) * GRID;
+    const gy = Math.round((baseY + row * rowStep) / GRID) * GRID;
+    return findFreeCardPosition(board, gx, gy, cardW, cardH, 36);
+  }
+
+  if (parentId) {
+    const rawPos = getReplyActionPosition(board, parentId);
+    return findFreeCardPosition(board, rawPos.x, rawPos.y, cardW, cardH, 36);
+  }
+
+  if (rootNode) {
+    const startX = rootNode.x + (rootNode.w || MIN_CARD_WIDTH) + COL_GAP;
+    return findFreeCardPosition(board, startX, rootNode.y, cardW, cardH, 36);
+  }
+
+  const fallbackPos = getViewportActionPosition();
+  return findFreeCardPosition(board, fallbackPos.x, fallbackPos.y, cardW, cardH, 36);
+}
+
+function finalizeAiGeneratedFlow(board, createdCardIds, { wasFreshTask = false } = {}) {
+  if (!board?.nodes?.length || !createdCardIds?.size) return null;
+  const rootNode = board.nodes[0];
+  let mutated = false;
+
+  if (wasFreshTask && rootNode) {
+    const existingIds = new Set(board.nodes.map(n => n.id));
+    const hasLinkFromRoot = (board.links || []).some(
+      l => l.from === rootNode.id && createdCardIds.has(l.to)
+    );
+    if (!hasLinkFromRoot) {
+      const incomingCount = new Map();
+      createdCardIds.forEach(id => {
+        if (id !== rootNode.id && existingIds.has(id)) incomingCount.set(id, 0);
+      });
+      (board.links || []).forEach(l => {
+        if (incomingCount.has(l.to) && existingIds.has(l.from) && l.from !== l.to) {
+          incomingCount.set(l.to, (incomingCount.get(l.to) || 0) + 1);
+        }
+      });
+
+      const entryCardIds = [...incomingCount.entries()]
+        .filter(([, count]) => count === 0)
+        .map(([id]) => id);
+      if (entryCardIds.length === 0 && incomingCount.size > 0) {
+        entryCardIds.push([...incomingCount.keys()][0]);
+      }
+
+      entryCardIds.forEach(targetId => {
+        board.links.push({
+          id: makeId("link"),
+          from: rootNode.id,
+          to: targetId,
+          fromPort: "out",
+          toPort: "in"
+        });
+        mutated = true;
+      });
+    }
+  }
+
+  if (wasFreshTask || createdCardIds.size >= 2) {
+    if (board === activeBoard()) {
+      organizeCanvasCards();
+    } else if (mutated) {
+      saveState();
+      render();
+    }
+  } else if (mutated) {
+    saveState();
+    render();
+  }
+
+  return rootNode?.id || null;
 }
 
 const BOARD_DEPENDENT_AI_ACTIONS = new Set([
@@ -13602,15 +13335,18 @@ async function runSingleAiAppAction(action, ctx) {
       }
 
       const token = serializeTableToken(tableData);
-      const parentRef = action.parentCardId === "$LAST_CARD" ? ctx?.lastCreatedCardId : action.parentCardId;
-      const parentId =
-        parentRef && board.nodes.some(n => n.id === parentRef)
+      const explicitParent = action.parentCardId !== undefined && action.parentCardId !== null && action.parentCardId !== "";
+      const hasGridCoords = action.gridCol != null || action.gridRow != null;
+      const shouldConnectParent = action.connectParent !== false && (explicitParent || !hasGridCoords);
+      const parentRef = explicitParent ? resolveCardIdRef(action.parentCardId, ctx) : null;
+      const parentId = shouldConnectParent
+        ? (parentRef && board.nodes.some(n => n.id === parentRef)
           ? parentRef
-          : board.nodes[0]?.id || null;
+          : board.nodes[0]?.id || null)
+        : null;
       const id = makeId("action");
       const { w: cardW, h: cardH } = estimateTableCardDimensions(tableData);
-      const rawPos = parentId ? getReplyActionPosition(board, parentId) : getViewportActionPosition();
-      const freePos = findFreeCardPosition(board, rawPos.x, rawPos.y, cardW, cardH, 48);
+      const freePos = computeAiCardPlacement(board, action, parentId, cardW, cardH, ctx);
       const newNode = {
         id,
         type: "table",
@@ -13634,6 +13370,9 @@ async function runSingleAiAppAction(action, ctx) {
         board.links.push(link);
       } else {
         board.nodes.push(newNode);
+      }
+      if (typeof action.refId === "string" && action.refId.trim()) {
+        ctx?.cardRefs?.set(action.refId.trim(), id);
       }
       if (board === activeBoard()) {
         pendingCardPop.add(id);
@@ -13694,23 +13433,7 @@ async function runSingleAiAppAction(action, ctx) {
         : null;
       const id = makeId("action");
       const { w: cardW, h: cardH } = estimateActionCardSize(bodyText);
-      let freePos;
-      if (hasGridCoords) {
-        const GRID = 24;
-        const rootNode = board.nodes[0] || { x: 120, y: 120, w: MIN_CARD_WIDTH, h: 144 };
-        const col = Math.max(0, Number(action.gridCol) || 0);
-        const row = Math.max(0, Number(action.gridRow) || 0);
-        const colStep = MIN_CARD_WIDTH + 96;
-        const rowStep = Math.max(DEFAULT_CARD_HEIGHT, cardH) + 72;
-        const baseX = rootNode.x + (rootNode.w || MIN_CARD_WIDTH) + 96;
-        const baseY = rootNode.y;
-        const gx = Math.round((baseX + col * colStep) / GRID) * GRID;
-        const gy = Math.round((baseY + row * rowStep) / GRID) * GRID;
-        freePos = findFreeCardPosition(board, gx, gy, cardW, cardH, 36);
-      } else {
-        const rawPos = parentId ? getReplyActionPosition(board, parentId) : getViewportActionPosition();
-        freePos = findFreeCardPosition(board, rawPos.x, rawPos.y, cardW, cardH, 48);
-      }
+      const freePos = computeAiCardPlacement(board, action, parentId, cardW, cardH, ctx);
       const newNode = {
         id,
         title: "",

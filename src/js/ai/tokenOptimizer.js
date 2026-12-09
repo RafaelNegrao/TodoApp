@@ -96,7 +96,8 @@ export class PromptModuleRegistry {
 
       [MODULE_IDS.FLOWCHARTS]: [
         "2D FLOWCHARTS & CONNECTIONS:",
-        "- Never flatten 2D flowcharts into 1D. Assign each `create_card` a short `refId`, 2D coordinates `gridCol` (0,1,2...) and `gridRow` (0,1,2...), and `connectParent:false`.",
+        "- Never flatten 2D flowcharts into 1D. Assign each `create_card` a short `refId`, compact 2D coordinates starting at `gridCol:0` (`0,1,2...` without skipping columns) and `gridRow` (`0,1,2...`), and `connectParent:false`.",
+        "- On a new or empty task (only the root/main card), ALWAYS start the flow connected from the main root card (`fromPort\":\"out\"` → `toPort\":\"in\"`) to the entry card(s).",
         "- Link branches/loops with `connect_cards` using `fromPort`/`toPort` (`top|bottom|in|out`):",
         "  * {\"type\":\"connect_cards\",\"fromCardId\":\"id|refId\",\"toCardId\":\"id|refId\",\"fromPort\":\"out|in|top|bottom\",\"toPort\":\"in|out|top|bottom\",\"fromRow\":0,\"toRow\":0} | {\"type\":\"disconnect_cards\",\"fromCardId\":\"id1\",\"toCardId\":\"id2\"}"
       ].join("\n"),
@@ -318,7 +319,6 @@ export class ConversationContextManager {
     return (Array.isArray(messages) ? messages : []).filter(
       m =>
         m &&
-        !m.coachAdvice &&
         !(m.role === "model" && typeof m.text === "string" && m.text.trimStart().startsWith("Error:"))
     );
   }
