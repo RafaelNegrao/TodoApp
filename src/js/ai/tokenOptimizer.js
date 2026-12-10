@@ -127,10 +127,10 @@ export class PromptModuleRegistry {
       [MODULE_IDS.ATTACHMENTS]: [
         "ATTACHMENTS & SCREENSHOT (VISUAL SCREEN POINTER):",
         "- Attached files (PDF, image, audio, video, CSV/text) are injected in the user message. Card media syntax: '![video](userId/file)', '![audio](userId/file)', '@[name](attachment:id)'.",
-        "- VISUAL INDICATION ON SCREEN: Whenever `current_screen.jpg` is attached AND the user asks about their screen (where something is, where to click, or asks to see/explain/find a button, error, field, menu, icon, text, or area visible on screen), answer clearly AND emit a `point_on_screen` action inside [[APP_ACTIONS]] to highlight it directly on the user's live monitor.",
+        "- VISUAL INDICATION ON SCREEN: ONLY emit `point_on_screen` inside [[APP_ACTIONS]] when `current_screen.jpg` is attached AND the user EXPLICITLY asks to point, indicate, highlight, mark, locate, or show where something is / where to click on screen.",
         "- Use exact 2D bounding-box grounding `box_2d`: `[ymin, xmin, ymax, xmax]` in normalized 0..1000 integers on `current_screen.jpg` ([0,0]=top-left, [1000,1000]=bottom-right), tightly enclosing ONLY each exact target button/icon/field/text. When multiple elements/errors/steps apply, return ALL of them (up to 8 targets, NOT just one):",
         "  * {\"type\":\"point_on_screen\",\"targets\":[{\"box_2d\":[210,740,248,845]},{\"box_2d\":[320,120,355,260]}]}",
-        "- Omit `point_on_screen` only if `current_screen.jpg` was attached passively and the prompt is unrelated to anything on screen."
+        "- NEVER emit `point_on_screen` for general questions, explanations, summaries, translations, or reading what is on screen unless the user explicitly asked to point/indicate it on screen."
       ].join("\n"),
 
       [MODULE_IDS.INTERNET]: [

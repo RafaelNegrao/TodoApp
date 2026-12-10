@@ -187,11 +187,75 @@ impl ScreenVisualGrounder {
             return false;
         }
         let lower = trimmed.to_lowercase();
-        let trivial_greetings = [
-            "oi", "ola", "olá", "ok", "obrigado", "obrigada", "valeu", "bom dia", "boa tarde",
-            "boa noite", "teste", "hi", "hello", "thanks",
+        const EXPLICIT_VISUAL_POINTER_PHRASES: &[&str] = &[
+            // PT-BR: pedido explicito de indicacao/localizacao visual na tela
+            "onde fica",
+            "onde está",
+            "onde esta",
+            "onde estão",
+            "onde estao",
+            "onde clicar",
+            "onde clico",
+            "onde aperta",
+            "onde aperto",
+            "onde apertar",
+            "onde encontro",
+            "onde acho",
+            "aponta",
+            "aponte",
+            "apontar",
+            "indica",
+            "indique",
+            "indicar",
+            "indicação visual",
+            "indicacao visual",
+            "destaca na tela",
+            "destaque na tela",
+            "destacar na tela",
+            "marca na tela",
+            "marque na tela",
+            "marcar na tela",
+            "mostra onde",
+            "mostre onde",
+            "mostrar onde",
+            "me mostra",
+            "me mostre",
+            "mostra na tela",
+            "mostre na tela",
+            "sinaliza",
+            "sinalize",
+            "localiza na tela",
+            "localize na tela",
+            "acha na tela",
+            "ache na tela",
+            "qual botão",
+            "qual botao",
+            "qual ícone",
+            "qual icone",
+            "ponteiro",
+            // EN: explicit visual pointing / locating requests
+            "where is",
+            "where's",
+            "where are",
+            "where to click",
+            "where do i click",
+            "where should i click",
+            "point to",
+            "point out",
+            "point on screen",
+            "point at",
+            "highlight on screen",
+            "highlight where",
+            "show me where",
+            "show on screen",
+            "locate on screen",
+            "find on screen",
+            "indicate on screen",
+            "mark on screen",
         ];
-        !trivial_greetings.iter().any(|g| lower == *g)
+        EXPLICIT_VISUAL_POINTER_PHRASES
+            .iter()
+            .any(|phrase| lower.contains(phrase))
     }
 
     pub fn locate_targets<F>(

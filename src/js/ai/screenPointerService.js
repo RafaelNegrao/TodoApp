@@ -8,6 +8,13 @@ const GEMINI_GRID_SCALE = 1000;
 export class ScreenPointerService {
   constructor(invokeFn = defaultInvoke) {
     this.invokeFn = invokeFn;
+    this.lastCapturedPreviewUrl = null;
+  }
+
+  setLastCapturedPreview(dataUrl) {
+    this.lastCapturedPreviewUrl = typeof dataUrl === "string" && dataUrl.startsWith("data:image/")
+      ? dataUrl
+      : null;
   }
 
   async pointOnScreen(action) {
@@ -17,11 +24,15 @@ export class ScreenPointerService {
     }
 
     const durationMs = this.resolveDurationMs(action?.durationMs);
-    await this.dispatchOverlay(targets, durationMs);
+    const [annotatedUrl] = await Promise.all([
+      this.bakeAnnotatedSnapshot(this.lastCapturedPreviewUrl, targets),
+      this.dispatchOverlay(targets, durationMs)
+    ]);
 
     return {
       targets,
-      durationMs
+      durationMs,
+      ...(annotatedUrl ? { snapshotDataUrl: annotatedUrl, baked: true } : {})
     };
   }
 
@@ -33,12 +44,179 @@ export class ScreenPointerService {
     if (!targets.length) return null;
 
     const durationMs = this.resolveDurationMs(rawDurationMs);
-    await this.dispatchOverlay(targets, durationMs);
+    const [annotatedUrl] = await Promise.all([
+      this.bakeAnnotatedSnapshot(this.lastCapturedPreviewUrl, targets),
+      this.dispatchOverlay(targets, durationMs)
+    ]);
 
     return {
       targets,
-      durationMs
+      durationMs,
+      ...(annotatedUrl ? { snapshotDataUrl: annotatedUrl, baked: true } : {})
     };
+  }
+
+  async bakeAnnotatedSnapshot(rawDataUrl, targets) {
+    if (!rawDataUrl || typeof document === "undefined") return rawDataUrl || null;
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = rawDataUrl;
+      });
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!w || !h) return rawDataUrl;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return rawDataUrl;
+
+      ctx.drawImage(img, 0, 0, w, h);
+
+      const scale = Math.max(0.85, w / 960);
+      const list = Array.isArray(targets) ? targets : [];
+      if (!list.length) return canvas.toDataURL("image/jpeg", 0.88);
+
+      // Camada sutil de spotlight: escurece levemente o resto da tela para destacar os alvos imediatamente
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = w;
+      maskCanvas.height = h;
+      const mctx = maskCanvas.getContext("2d");
+      if (mctx) {
+        mctx.fillStyle = "rgba(6, 10, 18, 0.42)";
+        mctx.fillRect(0, 0, w, h);
+        mctx.globalCompositeOperation = "destination-out";
+
+        list.forEach(target => {
+          const xRatio = Number.isFinite(Number(target?.xRatio)) ? Number(target.xRatio) : null;
+          const yRatio = Number.isFinite(Number(target?.yRatio)) ? Number(target.yRatio) : null;
+          const box = Array.isArray(target?.boxRect) && target.boxRect.length === 4 ? target.boxRect : null;
+          if (box) {
+            const [ymin, xmin, ymax, xmax] = box;
+            const pad = 14 * scale;
+            const bx = Math.max(0, xmin * w - pad);
+            const by = Math.max(0, ymin * h - pad);
+            const bw = Math.max(48 * scale, (xmax - xmin) * w + pad * 2);
+            const bh = Math.max(48 * scale, (ymax - ymin) * h + pad * 2);
+            const r = 14 * scale;
+            mctx.beginPath();
+            mctx.moveTo(bx + r, by);
+            mctx.arcTo(bx + bw, by, bx + bw, by + bh, r);
+            mctx.arcTo(bx + bw, by + bh, bx, by + bh, r);
+            mctx.arcTo(bx, by + bh, bx, by, r);
+            mctx.arcTo(bx, by, bx + bw, by, r);
+            mctx.closePath();
+            mctx.fill();
+          } else if (xRatio !== null && yRatio !== null) {
+            mctx.beginPath();
+            mctx.arc(xRatio * w, yRatio * h, 46 * scale, 0, Math.PI * 2);
+            mctx.fill();
+          }
+        });
+
+        ctx.drawImage(maskCanvas, 0, 0);
+      }
+
+      list.forEach(target => {
+        const box = Array.isArray(target?.boxRect) && target.boxRect.length === 4 ? target.boxRect : null;
+        if (box) {
+          const [ymin, xmin, ymax, xmax] = box;
+          const pad = 6 * scale;
+          const bx = xmin * w - pad;
+          const by = ymin * h - pad;
+          const bw = Math.max(24 * scale, (xmax - xmin) * w + pad * 2);
+          const bh = Math.max(24 * scale, (ymax - ymin) * h + pad * 2);
+          const r = 9 * scale;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(bx + r, by);
+          ctx.arcTo(bx + bw, by, bx + bw, by + bh, r);
+          ctx.arcTo(bx + bw, by + bh, bx, by + bh, r);
+          ctx.arcTo(bx, by + bh, bx, by, r);
+          ctx.arcTo(bx, by, bx + bw, by, r);
+          ctx.closePath();
+          ctx.lineWidth = 5.5 * scale;
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.72)";
+          ctx.stroke();
+          ctx.lineWidth = 3.2 * scale;
+          ctx.strokeStyle = "#00f0ff";
+          ctx.shadowColor = "rgba(0, 240, 255, 0.9)";
+          ctx.shadowBlur = 14 * scale;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const xRatio = Number.isFinite(Number(target?.xRatio)) ? Number(target.xRatio) : null;
+        const yRatio = Number.isFinite(Number(target?.yRatio)) ? Number(target.yRatio) : null;
+        if (xRatio === null || yRatio === null) return;
+
+        const cx = xRatio * w;
+        const cy = yRatio * h;
+        const ringR = 28 * scale;
+
+        ctx.save();
+        // Halo externo amplo de alto contraste
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR * 1.55, 0, Math.PI * 2);
+        ctx.lineWidth = 2.6 * scale;
+        ctx.strokeStyle = "rgba(0, 240, 255, 0.45)";
+        ctx.stroke();
+
+        // Contorno escuro para garantir contraste em fundos claros ou azuis (ex: logo Windows)
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.lineWidth = 7.5 * scale;
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
+        ctx.stroke();
+
+        // Anel principal ciano brilhante bem visivel
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.lineWidth = 4.2 * scale;
+        ctx.strokeStyle = "#00f0ff";
+        ctx.shadowColor = "rgba(0, 240, 255, 0.95)";
+        ctx.shadowBlur = 16 * scale;
+        ctx.stroke();
+
+        // Borda interna branca nitida para destaque extra
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR - 2.2 * scale, 0, Math.PI * 2);
+        ctx.lineWidth = 1.4 * scale;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      return canvas.toDataURL("image/jpeg", 0.9);
+    } catch (_) {
+      return rawDataUrl;
+    }
+  }
+
+  purgeSessionSnapshots(session) {
+    if (!session || !Array.isArray(session.messages)) return;
+    session.messages.forEach(msg => {
+      if (Array.isArray(msg?.screenPointers)) {
+        msg.screenPointers.forEach(ptr => {
+          if (ptr && "snapshotDataUrl" in ptr) {
+            delete ptr.snapshotDataUrl;
+          }
+        });
+      }
+      if (Array.isArray(msg?.proposal?.results)) {
+        msg.proposal.results.forEach(res => {
+          if (res?.screenPointer && "snapshotDataUrl" in res.screenPointer) {
+            delete res.screenPointer.snapshotDataUrl;
+          }
+        });
+      }
+    });
+    this.setLastCapturedPreview(null);
   }
 
   async replayPointer(pointerInfo) {
@@ -158,6 +336,291 @@ export class ScreenPointerService {
     const withinUnit = valid.every(n => n >= 0 && n <= 1);
     const hasFraction = valid.some(n => n > 0 && n < 1);
     return withinUnit && hasFraction;
+  }
+
+  isExplicitPointerRequest(userPrompt) {
+    const lower = String(userPrompt || "").trim().toLowerCase();
+    if (!lower) return false;
+    const phrases = [
+      "onde fica",
+      "onde está",
+      "onde esta",
+      "onde estão",
+      "onde estao",
+      "onde clicar",
+      "onde clico",
+      "onde aperta",
+      "onde aperto",
+      "onde apertar",
+      "onde encontro",
+      "onde acho",
+      "aponta",
+      "aponte",
+      "apontar",
+      "indica",
+      "indique",
+      "indicar",
+      "indicação visual",
+      "indicacao visual",
+      "destaca na tela",
+      "destaque na tela",
+      "destacar na tela",
+      "marca na tela",
+      "marque na tela",
+      "marcar na tela",
+      "mostra onde",
+      "mostre onde",
+      "mostrar onde",
+      "me mostra",
+      "me mostre",
+      "mostra na tela",
+      "mostre na tela",
+      "sinaliza",
+      "sinalize",
+      "localiza na tela",
+      "localize na tela",
+      "acha na tela",
+      "ache na tela",
+      "qual botão",
+      "qual botao",
+      "qual ícone",
+      "qual icone",
+      "ponteiro",
+      "where is",
+      "where's",
+      "where are",
+      "where to click",
+      "where do i click",
+      "where should i click",
+      "point to",
+      "point out",
+      "point on screen",
+      "point at",
+      "highlight on screen",
+      "highlight where",
+      "show me where",
+      "show on screen",
+      "locate on screen",
+      "find on screen",
+      "indicate on screen",
+      "mark on screen"
+    ];
+    return phrases.some(phrase => lower.includes(phrase));
+  }
+
+  createAnnotatedPreviewElement(pointerInfo, { isLightbox = false } = {}) {
+    const wrap = document.createElement("div");
+    wrap.className = isLightbox ? "ai-chat-pointer-preview is-lightbox" : "ai-chat-pointer-preview";
+
+    const img = document.createElement("img");
+    img.src = pointerInfo.snapshotDataUrl;
+    img.alt = "Captura de tela com indicador visual";
+    img.loading = "lazy";
+    wrap.appendChild(img);
+
+    if (pointerInfo.baked) {
+      return wrap;
+    }
+
+    const targets = Array.isArray(pointerInfo?.targets) ? pointerInfo.targets : [];
+    targets.forEach((target, idx) => {
+      const box = Array.isArray(target?.boxRect) && target.boxRect.length === 4 ? target.boxRect : null;
+      if (box) {
+        const [ymin, xmin, ymax, xmax] = box;
+        const boxEl = document.createElement("span");
+        boxEl.className = "ai-chat-pointer-box";
+        boxEl.style.left = `${(xmin * 100).toFixed(2)}%`;
+        boxEl.style.top = `${(ymin * 100).toFixed(2)}%`;
+        boxEl.style.width = `${Math.max(1.2, (xmax - xmin) * 100).toFixed(2)}%`;
+        boxEl.style.height = `${Math.max(1.2, (ymax - ymin) * 100).toFixed(2)}%`;
+        wrap.appendChild(boxEl);
+      }
+
+      const xRatio = Number.isFinite(Number(target?.xRatio)) ? Number(target.xRatio) : null;
+      const yRatio = Number.isFinite(Number(target?.yRatio)) ? Number(target.yRatio) : null;
+      if (xRatio === null || yRatio === null) return;
+
+      const marker = document.createElement("span");
+      marker.className = "ai-chat-pointer-marker";
+      marker.style.left = `${(xRatio * 100).toFixed(2)}%`;
+      marker.style.top = `${(yRatio * 100).toFixed(2)}%`;
+      marker.style.animationDelay = `${idx * 110}ms`;
+      marker.innerHTML = `<span class="ai-chat-pointer-marker-pulse"></span><span class="ai-chat-pointer-marker-ring"></span><span class="ai-chat-pointer-marker-dot"></span>`;
+      wrap.appendChild(marker);
+    });
+
+    return wrap;
+  }
+
+  openPointerLightbox(pointerInfo) {
+    if (!pointerInfo?.snapshotDataUrl) return;
+    document.querySelectorAll(".ai-chat-pointer-lightbox").forEach(el => el.remove());
+
+    const MIN_ZOOM = 1;
+    const MAX_ZOOM = 6;
+    const state = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0, origTx: 0, origTy: 0 };
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "ai-chat-pointer-lightbox";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+
+    const dialog = document.createElement("div");
+    dialog.className = "ai-chat-pointer-lightbox-dialog";
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "ai-chat-pointer-lightbox-toolbar";
+
+    const zoomOutBtn = document.createElement("button");
+    zoomOutBtn.type = "button";
+    zoomOutBtn.className = "ai-chat-pointer-lb-btn";
+    zoomOutBtn.title = "Diminuir zoom (-)";
+    zoomOutBtn.textContent = "−";
+
+    const zoomLabel = document.createElement("span");
+    zoomLabel.className = "ai-chat-pointer-lb-zoom";
+    zoomLabel.textContent = "100%";
+
+    const zoomInBtn = document.createElement("button");
+    zoomInBtn.type = "button";
+    zoomInBtn.className = "ai-chat-pointer-lb-btn";
+    zoomInBtn.title = "Aumentar zoom (+)";
+    zoomInBtn.textContent = "+";
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "ai-chat-pointer-lb-btn is-text";
+    resetBtn.title = "Resetar visualização (0)";
+    resetBtn.textContent = "Reset";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "ai-chat-pointer-lb-btn is-close";
+    closeBtn.setAttribute("aria-label", "Fechar visualização");
+    closeBtn.title = "Fechar (Esc)";
+    closeBtn.textContent = "×";
+
+    toolbar.append(zoomOutBtn, zoomLabel, zoomInBtn, resetBtn, closeBtn);
+
+    const stage = document.createElement("div");
+    stage.className = "ai-chat-pointer-lightbox-stage";
+
+    const canvasWrap = document.createElement("div");
+    canvasWrap.className = "ai-chat-pointer-lightbox-canvas";
+
+    const preview = this.createAnnotatedPreviewElement(pointerInfo, { isLightbox: true });
+    canvasWrap.appendChild(preview);
+    stage.appendChild(canvasWrap);
+    dialog.append(toolbar, stage);
+    backdrop.appendChild(dialog);
+
+    const applyTransform = () => {
+      canvasWrap.style.transform = `translate3d(${state.tx.toFixed(1)}px, ${state.ty.toFixed(1)}px, 0) scale(${state.scale.toFixed(3)})`;
+      zoomLabel.textContent = `${Math.round(state.scale * 100)}%`;
+      stage.classList.toggle("is-zoomed", state.scale > 1.01);
+      stage.classList.toggle("is-dragging", state.dragging);
+    };
+
+    const setZoomAroundPoint = (nextScale, clientX, clientY) => {
+      const clampedScale = clamp(nextScale, MIN_ZOOM, MAX_ZOOM);
+      if (Math.abs(clampedScale - state.scale) < 0.001) return;
+
+      if (clampedScale <= 1.001) {
+        state.scale = 1;
+        state.tx = 0;
+        state.ty = 0;
+        applyTransform();
+        return;
+      }
+
+      const rect = stage.getBoundingClientRect();
+      const cx = clientX - (rect.left + rect.width / 2);
+      const cy = clientY - (rect.top + rect.height / 2);
+      const ratio = clampedScale / state.scale;
+
+      state.tx = cx - (cx - state.tx) * ratio;
+      state.ty = cy - (cy - state.ty) * ratio;
+      state.scale = clampedScale;
+      applyTransform();
+    };
+
+    const zoomByFactor = factor => {
+      const rect = stage.getBoundingClientRect();
+      setZoomAroundPoint(state.scale * factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    };
+
+    const resetView = () => {
+      state.scale = 1;
+      state.tx = 0;
+      state.ty = 0;
+      applyTransform();
+    };
+
+    stage.addEventListener("wheel", ev => {
+      ev.preventDefault();
+      const factor = ev.deltaY < 0 ? 1.18 : 1 / 1.18;
+      setZoomAroundPoint(state.scale * factor, ev.clientX, ev.clientY);
+    }, { passive: false });
+
+    stage.addEventListener("dblclick", ev => {
+      ev.preventDefault();
+      if (state.scale > 1.15) {
+        resetView();
+      } else {
+        setZoomAroundPoint(2.5, ev.clientX, ev.clientY);
+      }
+    });
+
+    stage.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      state.dragging = true;
+      state.startX = ev.clientX;
+      state.startY = ev.clientY;
+      state.origTx = state.tx;
+      state.origTy = state.ty;
+      stage.setPointerCapture?.(ev.pointerId);
+      applyTransform();
+    });
+
+    stage.addEventListener("pointermove", ev => {
+      if (!state.dragging) return;
+      state.tx = state.origTx + (ev.clientX - state.startX);
+      state.ty = state.origTy + (ev.clientY - state.startY);
+      applyTransform();
+    });
+
+    const stopDragging = ev => {
+      if (!state.dragging) return;
+      state.dragging = false;
+      try { stage.releasePointerCapture?.(ev.pointerId); } catch (_) {}
+      applyTransform();
+    };
+    stage.addEventListener("pointerup", stopDragging);
+    stage.addEventListener("pointercancel", stopDragging);
+
+    zoomInBtn.addEventListener("click", () => zoomByFactor(1.3));
+    zoomOutBtn.addEventListener("click", () => zoomByFactor(1 / 1.3));
+    resetBtn.addEventListener("click", resetView);
+
+    const close = () => {
+      document.removeEventListener("keydown", onKeyDown);
+      backdrop.remove();
+    };
+    const onKeyDown = ev => {
+      if (ev.key === "Escape") close();
+      else if (ev.key === "+" || ev.key === "=") zoomByFactor(1.25);
+      else if (ev.key === "-" || ev.key === "_") zoomByFactor(1 / 1.25);
+      else if (ev.key === "0") resetView();
+    };
+
+    closeBtn.addEventListener("click", close);
+    backdrop.addEventListener("click", ev => {
+      if (ev.target === backdrop) close();
+    });
+    document.addEventListener("keydown", onKeyDown);
+    document.body.appendChild(backdrop);
+    applyTransform();
   }
 
   toClampedRatio(value, isRatioScale, min = 0.002, max = 0.998) {

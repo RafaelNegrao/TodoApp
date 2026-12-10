@@ -2998,10 +2998,10 @@ fn compose_modular_chat_system_prompt(
         sections.push(
             "ATTACHMENTS & SCREENSHOT (VISUAL SCREEN POINTER):\n\
              - Attached files (PDF, image, audio, video, CSV/text) are injected in the user message. Card media syntax: '![video](userId/file)', '![audio](userId/file)', '@[name](attachment:id)'.\n\
-             - VISUAL INDICATION ON SCREEN: Whenever `current_screen.jpg` is attached AND the user asks about their screen (e.g., where something is, where/what to click, or asks to see, locate, analyze, or explain an error, button, field, icon, menu, text, or region visible on screen), answer clearly AND emit a `point_on_screen` action inside [[APP_ACTIONS]] so a visual highlight appears directly on their live monitor!\n\
+             - VISUAL INDICATION ON SCREEN: ONLY emit `point_on_screen` inside [[APP_ACTIONS]] when `current_screen.jpg` is attached AND the user EXPLICITLY asks to point, indicate, highlight, mark, locate, or show where something is / where to click on the screen.\n\
              - Use exact 2D bounding-box grounding `box_2d`: `[ymin, xmin, ymax, xmax]` in normalized 0..1000 integers relative to `current_screen.jpg` ([0,0] = top-left, [1000,1000] = bottom-right), tightly enclosing ONLY each exact target button/icon/field/text without extra margin. If multiple elements/errors/steps apply, return ALL of them (up to 8 targets, NOT just one):\n\
                * {\"type\":\"point_on_screen\",\"targets\":[{\"box_2d\":[210,740,248,845]},{\"box_2d\":[320,120,355,260]}]}\n\
-             - Omit `point_on_screen` only if `current_screen.jpg` was attached passively and the user's prompt is unrelated to anything visible on the screen.",
+             - NEVER emit `point_on_screen` for general questions, explanations, summaries, translations, code help, or reading what is on screen unless the user explicitly asked to point/indicate it on screen.",
         );
     }
 
@@ -3193,8 +3193,9 @@ async fn ai_chat_english(
         } else {
             String::new()
         };
+        let wants_visual_pointer = ScreenVisualGrounder::should_attempt_grounding(&last_user_text);
         let grounding_handle = if let Some((overview_mime, overview_b64)) = screen_attachment {
-            if ScreenVisualGrounder::should_attempt_grounding(&last_user_text) {
+            if wants_visual_pointer {
                 captured_frame.map(|frame_arc| {
                     let key_clone = key.clone();
                     let grounding_models: Vec<String> = VISION_GROUNDING_MODELS
@@ -3285,9 +3286,12 @@ async fn ai_chat_english(
                                     .to_string();
                                 if is_gemini_supported_inline_mime(&clean_mime) {
                                     if msg_idx == last_idx && att.name == "current_screen.jpg" {
-                                        parts.push(serde_json::json!({
-                                            "text": "[Live monitor capture: current_screen.jpg — if the user's request relates to anything visible on this screen, include `point_on_screen` with tight 0..1000 `box_2d`: [ymin,xmin,ymax,xmax] inside [[APP_ACTIONS]] to visually highlight the exact target on their monitor.]"
-                                        }));
+                                        let hint = if wants_visual_pointer {
+                                            "[Live monitor capture: current_screen.jpg — the user explicitly asked to point/indicate on screen. Include `point_on_screen` with tight 0..1000 `box_2d`: [ymin,xmin,ymax,xmax] inside [[APP_ACTIONS]].]"
+                                        } else {
+                                            "[Live monitor capture: current_screen.jpg — use as visual context only. Do NOT emit `point_on_screen`.]"
+                                        };
+                                        parts.push(serde_json::json!({ "text": hint }));
                                     }
                                     parts.push(serde_json::json!({
                                         "inlineData": {

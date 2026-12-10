@@ -11308,6 +11308,7 @@ function initAiTranslatorPanel() {
       delBtn.textContent = "×";
       delBtn.addEventListener("click", event => {
         event.stopPropagation();
+        sharedScreenPointerService.purgeSessionSnapshots(session);
         chatSessions = chatSessions.filter(s => s.id !== session.id);
         if (!chatSessions.length) {
           chatSessions = [createEmptySession()];
@@ -12192,6 +12193,43 @@ function initAiTranslatorPanel() {
         const pointersWrap = document.createElement("div");
         pointersWrap.className = "ai-chat-screen-pointers";
         messagePointers.forEach(pointerInfo => {
+          const hasPreview = Boolean(pointerInfo?.snapshotDataUrl);
+          if (hasPreview) {
+            const ptrCard = document.createElement("div");
+            ptrCard.className = "ai-chat-pointer-card has-preview";
+
+            const previewEl = sharedScreenPointerService.createAnnotatedPreviewElement(pointerInfo);
+            previewEl.title = "Clique para ampliar a imagem com o indicador";
+            previewEl.addEventListener("click", () => {
+              sharedScreenPointerService.openPointerLightbox(pointerInfo);
+            });
+
+            const replayBtn = document.createElement("button");
+            replayBtn.type = "button";
+            replayBtn.className = "ai-chat-pointer-replay-btn";
+            replayBtn.title = "Clique para destacar novamente na tela";
+
+            const iconWrap = document.createElement("span");
+            iconWrap.className = "ai-chat-pointer-icon";
+            iconWrap.setAttribute("aria-hidden", "true");
+            iconWrap.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5.5"/><circle cx="9" cy="9" r="1.5" fill="currentColor" stroke="none"/><path d="M13.5 13.5 17.5 17.5"/></svg>`;
+
+            const labelEl = document.createElement("span");
+            labelEl.className = "ai-chat-pointer-subtitle";
+            labelEl.textContent = "Mostrar na tela novamente";
+
+            replayBtn.append(iconWrap, labelEl);
+            replayBtn.addEventListener("click", () => {
+              sharedScreenPointerService.replayPointer(pointerInfo).catch(err => {
+                console.warn("Falha ao repetir indicação na tela:", err);
+              });
+            });
+
+            ptrCard.append(previewEl, replayBtn);
+            pointersWrap.appendChild(ptrCard);
+            return;
+          }
+
           const ptrCard = document.createElement("button");
           ptrCard.type = "button";
           ptrCard.className = "ai-chat-pointer-card";
@@ -12623,6 +12661,7 @@ function initAiTranslatorPanel() {
           text
         );
         let payloadMessages = convOpt.payloadMessages;
+        sharedScreenPointerService.setLastCapturedPreview(null);
         if (
           willCaptureScreen &&
           payloadMessages.length > 0
@@ -12632,14 +12671,27 @@ function initAiTranslatorPanel() {
             if (screenBase64) {
               let screenMime = "image/png";
               let finalScreenB64 = screenBase64;
+              const rawScreenDataUrl = `data:image/png;base64,${screenBase64}`;
               const compressed = await compressImageDataUrl(
-                `data:image/png;base64,${screenBase64}`,
+                rawScreenDataUrl,
                 "image/png",
                 1920
               );
               if (compressed && compressed.data_base64) {
                 screenMime = compressed.mime_type;
                 finalScreenB64 = compressed.data_base64;
+              }
+              const previewCompressed = await compressImageDataUrl(
+                rawScreenDataUrl,
+                "image/png",
+                1280
+              );
+              if (previewCompressed?.data_base64) {
+                sharedScreenPointerService.setLastCapturedPreview(
+                  `data:${previewCompressed.mime_type || "image/jpeg"};base64,${previewCompressed.data_base64}`
+                );
+              } else {
+                sharedScreenPointerService.setLastCapturedPreview(`data:${screenMime};base64,${finalScreenB64}`);
               }
               const lastMsg = payloadMessages[payloadMessages.length - 1];
               if (lastMsg && lastMsg.role === "user") {
@@ -12713,6 +12765,17 @@ function initAiTranslatorPanel() {
       const { cleanText: afterActionsText, proposal: rawProposal } = extractAiActionProposal(String(reply || ""));
       const { cleanText: rawCleanText, questionSet } = extractAiQuestions(afterActionsText);
       let { proposal, cleanText } = ensureRequestedDocumentAction(text, rawProposal, rawCleanText);
+
+      const userAskedForScreenPointer = sharedScreenPointerService.isExplicitPointerRequest(text);
+      if (!userAskedForScreenPointer) {
+        backendScreenTargets = [];
+        if (proposal && Array.isArray(proposal.actions)) {
+          const nonPointerActions = proposal.actions.filter(a => a?.type !== "point_on_screen");
+          proposal = nonPointerActions.length > 0
+            ? { ...proposal, actions: nonPointerActions }
+            : null;
+        }
+      }
 
       let initialScreenPointers = [];
       if (backendScreenTargets.length > 0) {
