@@ -68,6 +68,91 @@ function extractTaggedBlock(rawText, tagName) {
   return { source, cleanText, jsonStr };
 }
 
+const VALID_UI_COMPONENT_TYPES = new Set([
+  "todo",
+  "choices",
+  "suggestions",
+  "table",
+  "comparison",
+  "accordion",
+  "tabs",
+  "timeline",
+  "progress",
+  "callout",
+  "chart",
+  "quiz",
+  "code",
+  "links",
+  "buttons"
+]);
+
+export function extractAiUiComponents(rawText) {
+  const { source, cleanText, jsonStr } = extractTaggedBlock(rawText, "APP_UI");
+  if (jsonStr === null) return { cleanText, uiComponents: null };
+
+  const parsed = tryParseBalancedJson(jsonStr);
+  const rawList = Array.isArray(parsed?.components)
+    ? parsed.components
+    : Array.isArray(parsed)
+      ? parsed
+      : [];
+
+  const components = rawList
+    .filter(c => c && typeof c === "object" && VALID_UI_COMPONENT_TYPES.has(String(c.type || "").trim().toLowerCase()))
+    .map(c => ({ ...c, type: String(c.type).trim().toLowerCase() }))
+    .slice(0, 3);
+
+  if (!components.length) {
+    return { cleanText: cleanText || source.trim(), uiComponents: null };
+  }
+
+  return { cleanText, uiComponents: components };
+}
+
+export function extractAiChecklist(rawText) {
+  const { source, cleanText, jsonStr } = extractTaggedBlock(rawText, "APP_CHECKLIST");
+  if (jsonStr === null) return { cleanText, checklist: null };
+
+  const parsed = tryParseBalancedJson(jsonStr);
+  const rawSteps = Array.isArray(parsed?.steps)
+    ? parsed.steps
+    : Array.isArray(parsed?.items)
+      ? parsed.items
+      : [];
+
+  const steps = rawSteps
+    .map((item, idx) => {
+      if (typeof item === "string") {
+        const text = item.trim();
+        return text ? { id: `step-${idx + 1}`, text, detail: "", done: false } : null;
+      }
+      if (!item || typeof item !== "object") return null;
+      const text = String(item.text || item.title || item.label || "").trim();
+      if (!text) return null;
+      const detail = String(item.detail || item.description || item.hint || "").trim();
+      return {
+        id: String(item.id || `step-${idx + 1}`),
+        text,
+        detail,
+        done: Boolean(item.done || item.checked)
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 20);
+
+  if (!steps.length) {
+    return { cleanText: cleanText || source.trim(), checklist: null };
+  }
+
+  return {
+    cleanText,
+    checklist: {
+      title: String(parsed?.title || "Passo a passo").trim() || "Passo a passo",
+      steps
+    }
+  };
+}
+
 export function extractAiActionProposal(rawText) {
   const { source, cleanText, jsonStr } = extractTaggedBlock(rawText, "APP_ACTIONS");
   if (jsonStr === null) return { cleanText, proposal: null };

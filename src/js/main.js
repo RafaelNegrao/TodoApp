@@ -24,7 +24,9 @@ import {
 } from "./canvas/grokDodecahedronLoader.js";
 import {
   extractAiActionProposal,
+  extractAiChecklist,
   extractAiQuestions,
+  extractAiUiComponents,
   formatQuestionAnswersMessage,
   isDestructiveAction,
   proposalRequiresPermission,
@@ -68,6 +70,7 @@ import {
   normalizeDocumentFormat
 } from "./ai/documentGenerator.js";
 import { sharedScreenPointerService } from "./ai/screenPointerService.js";
+import { ChatUiRenderer } from "./ai/chatUiRenderer.js";
 import {
   SETTINGS_KEYS,
   sharedAlarmSoundPlayer as alarmSoundPlayer,
@@ -11785,8 +11788,11 @@ function initAiTranslatorPanel() {
           tokSpan.className = "ai-msg-tokens";
           const pTok = Number(msg.promptTokens) || 0;
           const cTok = Number(msg.completionTokens) || 0;
+          const thTok = Number(msg.thoughtTokens ?? msg.tokenMetrics?.thoughtTokens) || 0;
           const sessionStats = TokenMetricsMonitor.computeSessionMetrics(session?.messages || []);
-          const metrics = msg.tokenMetrics || TokenMetricsMonitor.reconcileWithActualUsage(null, pTok, cTok, msg.model);
+          const metrics =
+            msg.tokenMetrics ||
+            TokenMetricsMonitor.reconcileWithActualUsage(null, pTok, cTok, msg.model, totalTok, thTok);
           const comp = metrics.components || {};
           const costStr = metrics.estimatedCostUsd > 0
             ? `$${metrics.estimatedCostUsd.toFixed(5)}`
@@ -11795,8 +11801,9 @@ function initAiTranslatorPanel() {
           const modsLabel = Array.isArray(msg.activeModules) && msg.activeModules.length
             ? msg.activeModules.join(", ")
             : "core";
+          const thoughtSuffix = thTok > 0 ? ` (incl. ${thTok} raciocínio)` : "";
           tokSpan.title = [
-            `Entrada: ${pTok} tok · Saída: ${cTok} tok · Total: ${totalTok} tok`,
+            `Entrada: ${pTok} tok · Saída: ${cTok} tok${thoughtSuffix} · Total: ${totalTok} tok`,
             `Custo estimado: ${costStr} · Média da conversa: ${sessionStats.averageTokensPerRequest} tok/msg`,
             `--- Consumo por Componente ---`,
             `• System Prompt (Core): ${comp.systemPromptTokens ?? 0} tok`,
@@ -11805,7 +11812,7 @@ function initAiTranslatorPanel() {
             `• Histórico Recente: ${comp.conversationHistoryTokens ?? 0} tok`,
             `• Resumo de Histórico Antigo: ${comp.summaryTokens ?? 0} tok`,
             `• Input do Usuário / Anexos: ${comp.userInputTokens ?? 0} tok`,
-            `• Output Gerado: ${comp.outputTokens ?? cTok} tok`
+            `• Output Gerado: ${comp.outputTokens ?? cTok} tok${thoughtSuffix}`
           ].join("\n");
           actions.appendChild(tokSpan);
         }
@@ -12256,6 +12263,105 @@ function initAiTranslatorPanel() {
         revealTargets.push(pointersWrap);
       }
 
+      if (isModel && Array.isArray(msg.uiComponents) && msg.uiComponents.length > 0) {
+        const uiRenderer = new ChatUiRenderer({
+          onSendMessage: txt => sendChatMessage(txt),
+          onRunAction: act => runSingleAiAppAction(act, { cardRefs: new Map() }),
+          onSaveSessions: () => saveChatSessions(),
+          renderMarkdown: txt => renderRichChatMarkdown(txt)
+        });
+        const uiEl = uiRenderer.renderList(msg.uiComponents);
+        if (uiEl) {
+          row.appendChild(uiEl);
+          revealTargets.push(uiEl);
+        }
+      }
+
+      if (isModel && msg.checklist && Array.isArray(msg.checklist.steps) && msg.checklist.steps.length > 0) {
+        const cl = msg.checklist;
+        const clCard = document.createElement("div");
+        clCard.className = "ai-chat-checklist-card";
+
+        const head = document.createElement("div");
+        head.className = "ai-chat-checklist-head";
+
+        const titleEl = document.createElement("strong");
+        titleEl.className = "ai-chat-checklist-title";
+        titleEl.textContent = cl.title || "Passo a passo";
+
+        const countEl = document.createElement("span");
+        countEl.className = "ai-chat-checklist-count";
+
+        head.append(titleEl, countEl);
+
+        const barTrack = document.createElement("div");
+        barTrack.className = "ai-chat-checklist-bar";
+        const barFill = document.createElement("div");
+        barFill.className = "ai-chat-checklist-bar-fill";
+        barTrack.appendChild(barFill);
+
+        const listEl = document.createElement("ul");
+        listEl.className = "ai-chat-checklist-list";
+
+        const syncChecklistProgress = () => {
+          const total = cl.steps.length;
+          const done = cl.steps.filter(s => s.done).length;
+          const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+          countEl.textContent = `${done}/${total}`;
+          barFill.style.width = `${pct}%`;
+          clCard.classList.toggle("is-all-done", total > 0 && done === total);
+        };
+
+        cl.steps.forEach((step, idx) => {
+          const li = document.createElement("li");
+          li.className = `ai-chat-checklist-item${step.done ? " is-done" : ""}`;
+
+          const label = document.createElement("label");
+          label.className = "ai-chat-checklist-row";
+
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.className = "ai-chat-checklist-input";
+          checkbox.checked = Boolean(step.done);
+
+          const box = document.createElement("span");
+          box.className = "ai-chat-checklist-box";
+          box.setAttribute("aria-hidden", "true");
+          box.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.8 11.8 12.8 4.8"/></svg>`;
+
+          const copy = document.createElement("span");
+          copy.className = "ai-chat-checklist-copy";
+
+          const stepTitle = document.createElement("span");
+          stepTitle.className = "ai-chat-checklist-text";
+          stepTitle.textContent = `${idx + 1}. ${step.text}`;
+          copy.appendChild(stepTitle);
+
+          if (step.detail) {
+            const detailEl = document.createElement("small");
+            detailEl.className = "ai-chat-checklist-detail";
+            detailEl.textContent = step.detail;
+            copy.appendChild(detailEl);
+          }
+
+          checkbox.addEventListener("change", () => {
+            step.done = checkbox.checked;
+            li.classList.toggle("is-done", step.done);
+            syncChecklistProgress();
+            saveChatSessions();
+          });
+
+          label.append(checkbox, box, copy);
+          li.appendChild(label);
+          listEl.appendChild(li);
+        });
+
+        syncChecklistProgress();
+        clCard.append(head, barTrack, listEl);
+        row.appendChild(clCard);
+        revealTargets.push(clCard);
+      }
+
       if (isModel && msg.questionSet && Array.isArray(msg.questionSet.questions) && msg.questionSet.questions.length > 0) {
         const qSet = msg.questionSet;
         const isAnswered = qSet.status === "answered";
@@ -12651,6 +12757,7 @@ function initAiTranslatorPanel() {
       let usedModel = "";
       let promptTokens = 0;
       let completionTokens = 0;
+      let thoughtTokens = 0;
       let totalTokens = 0;
       let backendScreenTargets = [];
       let estimatedBreakdown = null;
@@ -12750,6 +12857,7 @@ function initAiTranslatorPanel() {
           usedModel = String(res.model || "");
           promptTokens = Number(res.prompt_tokens) || 0;
           completionTokens = Number(res.completion_tokens) || 0;
+          thoughtTokens = Number(res.thought_tokens) || 0;
           totalTokens = Number(res.total_tokens) || promptTokens + completionTokens;
           backendScreenTargets = Array.isArray(res.screen_targets) ? res.screen_targets : [];
         } else {
@@ -12763,7 +12871,9 @@ function initAiTranslatorPanel() {
       if (reqId !== activeChatRequestId) return;
 
       const { cleanText: afterActionsText, proposal: rawProposal } = extractAiActionProposal(String(reply || ""));
-      const { cleanText: rawCleanText, questionSet } = extractAiQuestions(afterActionsText);
+      const { cleanText: afterQuestionsText, questionSet } = extractAiQuestions(afterActionsText);
+      const { cleanText: afterChecklistText, checklist } = extractAiChecklist(afterQuestionsText);
+      const { cleanText: rawCleanText, uiComponents } = extractAiUiComponents(afterChecklistText);
       let { proposal, cleanText } = ensureRequestedDocumentAction(text, rawProposal, rawCleanText);
 
       const userAskedForScreenPointer = sharedScreenPointerService.isExplicitPointerRequest(text);
@@ -12796,7 +12906,7 @@ function initAiTranslatorPanel() {
       }
       const cleaned =
         cleanText ||
-        (proposal ? proposal.summary : questionSet ? "" : "(No response)");
+        (proposal ? proposal.summary : (questionSet || checklist || uiComponents) ? "" : "(No response)");
       const previousSelectedModel = selectedChatModel;
       const didFallbackFromSelected =
         previousSelectedModel !== "auto" &&
@@ -12821,7 +12931,9 @@ function initAiTranslatorPanel() {
         estimatedBreakdown,
         promptTokens,
         completionTokens,
-        usedModel
+        usedModel,
+        totalTokens,
+        thoughtTokens
       );
 
       const newAiMsg = {
@@ -12831,12 +12943,15 @@ function initAiTranslatorPanel() {
         requestedModel: didFallbackFromSelected ? previousSelectedModel : "",
         promptTokens,
         completionTokens,
+        thoughtTokens,
         totalTokens,
         activeModules: loadedModules,
         tokenMetrics,
         attachments: [],
         proposal: proposal || null,
         questionSet: questionSet || null,
+        checklist: checklist || null,
+        uiComponents: uiComponents || null,
         ...(initialScreenPointers.length > 0 ? { screenPointers: initialScreenPointers } : {})
       };
       session.messages.push(newAiMsg);

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   extractAiActionProposal,
+  extractAiChecklist,
   extractAiQuestions,
+  extractAiUiComponents,
   formatQuestionAnswersMessage,
   isDestructiveAction,
   describeAiAction,
@@ -215,4 +217,31 @@ test("extractAiQuestions e formatQuestionAnswersMessage suportam novos controles
   assert.match(formatted, /3\. Linhas → 5lin/);
   assert.match(formatted, /4\. Urgência → 4\/5 ★/);
   assert.match(formatted, /5\. Prazo → 2026-12-01/);
+});
+
+test("extractAiChecklist extrai passo a passo interativo e ignora respostas sem bloco", () => {
+  const plain = extractAiChecklist("Resposta normal sem passo a passo.");
+  assert.equal(plain.checklist, null);
+  assert.equal(plain.cleanText, "Resposta normal sem passo a passo.");
+
+  const reply = `Siga estas etapas para configurar:\n\n[[APP_CHECKLIST]]\n{"title":"Configurar ambiente","steps":[{"text":"Instalar dependencias","detail":"npm install"},{"text":"Rodar testes"}]}\n[[/APP_CHECKLIST]]`;
+  const { cleanText, checklist } = extractAiChecklist(reply);
+  assert.equal(cleanText, "Siga estas etapas para configurar:");
+  assert.ok(checklist);
+  assert.equal(checklist.title, "Configurar ambiente");
+  assert.equal(checklist.steps.length, 2);
+  assert.equal(checklist.steps[0].text, "Instalar dependencias");
+  assert.equal(checklist.steps[0].detail, "npm install");
+  assert.equal(checklist.steps[0].done, false);
+  assert.equal(checklist.steps[1].text, "Rodar testes");
+});
+
+test("extractAiUiComponents extrai ate 3 componentes validos de [[APP_UI]]", () => {
+  const reply = `Resumo:\n\n[[APP_UI]]\n{"components":[{"type":"callout","tone":"info","text":"Pronto"},{"type":"suggestions","items":["Ver mais"]},{"type":"invalid_widget"}]}\n[[/APP_UI]]`;
+  const { cleanText, uiComponents } = extractAiUiComponents(reply);
+  assert.equal(cleanText, "Resumo:");
+  assert.ok(Array.isArray(uiComponents));
+  assert.equal(uiComponents.length, 2);
+  assert.equal(uiComponents[0].type, "callout");
+  assert.equal(uiComponents[1].type, "suggestions");
 });

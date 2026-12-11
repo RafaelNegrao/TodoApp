@@ -56,9 +56,16 @@ export class PromptModuleRegistry {
     this.modules = {
       [MODULE_IDS.CORE]: [
         "You are TODOCompanion's AI Agent. Reply in the user's language.",
-        "RULES:",
-        "- Single-turn: deliver the complete final answer now (never say 'Vou pesquisar/verificar').",
-        "- `operatorProfile` is the user chatting; `users[]` are task clients/contexts. Work strictly within the active task unless cross-task action is requested."
+        "# CORE RULES",
+        "- Single turn: deliver the complete final answer now. Never announce future work (\"Vou pesquisar/verificar...\").",
+        "- `operatorProfile` = the person chatting. `users[]` = task clients/contexts. Act only on the active task unless a cross-task action is requested.",
+        "- LIVE APP STATE (end of prompt) is the source of truth for IDs. Never invent taskId/cardId/userId. Omitting `taskId` targets the active task.",
+        "- Never use HTML tags (<br>, <p>, <div>) anywhere. Use \"\\n\" for line breaks.",
+        "# STYLE & FORMATTING",
+        "- Use the minimum formatting needed for clarity. In normal conversation answer in natural prose: no headers, no bullet lists, no excessive bold.",
+        "- Match effort to the request. Be warm and direct. Do not praise the user's questions or ideas. If the user is factually wrong, correct it clearly.",
+        "# OUTPUT FORMAT",
+        "Write a short, natural markdown reply first. Then append machine blocks (strict JSON, each at most once, in order): [[APP_UI]], [[APP_CHECKLIST]], [[APP_QUESTIONS]] (if present, omit [[APP_ACTIONS]]), [[APP_ACTIONS]]. Never repeat in markdown content already shown in a block."
       ].join("\n"),
 
       [MODULE_IDS.APP_GUIDE]: [
@@ -538,7 +545,7 @@ export class TokenBudgetManager {
     // 2. Poda de mensagens intermediarias do historico se o total ainda exceder maxTotalInputTokens
     const msgs = payloadMessages.map(m => ({ ...m, attachments: [...(m.attachments || [])] }));
     const calcHistoryTokens = () =>
-      msgs.slice(0, -1).reduce((sum, m) => sum + estimateTextTokens(m.text), 0);
+      msgs.slice(0, -1).reduce((sum, m) => sum + estimateTurnTokens(m), 0);
 
     let historyTokens = calcHistoryTokens();
     const userInputTokens = estimateTurnTokens(msgs[msgs.length - 1]);
@@ -558,7 +565,8 @@ export class TokenBudgetManager {
       }
     }
 
-    const summaryTokens = estimateTextTokens(summaryText);
+    const effectiveSummaryText = summaryText && msgs.length > 1 ? msgs[0].text : summaryText;
+    const summaryTokens = Math.min(historyTokens, estimateTextTokens(effectiveSummaryText));
     const pureHistoryTokens = Math.max(0, historyTokens - summaryTokens);
 
     return {
@@ -594,7 +602,47 @@ export class TokenMetricsMonitor {
     return Number((inCost + outCost).toFixed(6));
   }
 
-  static reconcileWithActualUsage(estimatedBreakdown, actualPromptTokens, actualCompletionTokens, modelId = "") {
+  static allocateProportionalTokens(weights, targetTotal) {
+    const cleanTotal = Math.max(0, Math.round(Number(targetTotal) || 0));
+    const keys = Object.keys(weights);
+    const positiveEntries = keys.map(key => ({
+      key,
+      weight: Math.max(0, Number(weights[key]) || 0)
+    }));
+    const weightSum = positiveEntries.reduce((sum, entry) => sum + entry.weight, 0);
+
+    if (cleanTotal === 0 || weightSum <= 0) {
+      const zeroMap = Object.fromEntries(keys.map(key => [key, 0]));
+      if (cleanTotal > 0 && keys.length > 0) {
+        zeroMap[keys[keys.length - 1]] = cleanTotal;
+      }
+      return zeroMap;
+    }
+
+    const floors = positiveEntries.map(entry => {
+      const exact = (entry.weight / weightSum) * cleanTotal;
+      const floor = Math.floor(exact);
+      return { key: entry.key, floor, remainder: exact - floor };
+    });
+
+    let remaining = cleanTotal - floors.reduce((sum, item) => sum + item.floor, 0);
+    const ranked = [...floors].sort((a, b) => b.remainder - a.remainder);
+    for (let i = 0; i < ranked.length && remaining > 0; i += 1) {
+      ranked[i].floor += 1;
+      remaining -= 1;
+    }
+
+    return Object.fromEntries(floors.map(item => [item.key, item.floor]));
+  }
+
+  static reconcileWithActualUsage(
+    estimatedBreakdown,
+    actualPromptTokens,
+    actualCompletionTokens,
+    modelId = "",
+    actualTotalTokens = 0,
+    thoughtTokens = 0
+  ) {
     const base = estimatedBreakdown || {
       systemPromptTokens: 0,
       dynamicInstructionTokens: 0,
@@ -605,40 +653,44 @@ export class TokenMetricsMonitor {
       estimatedInputTokens: 0
     };
 
-    const estTotal = Math.max(1, Number(base.estimatedInputTokens) || 1);
-    const realInput = Number(actualPromptTokens) > 0 ? Number(actualPromptTokens) : estTotal;
-    const realOutput = Math.max(0, Number(actualCompletionTokens) || 0);
-    const scale = realInput / estTotal;
+    const estTotal = Math.max(0, Number(base.estimatedInputTokens) || 0);
+    const realInput = Number(actualPromptTokens) > 0
+      ? Math.round(Number(actualPromptTokens))
+      : estTotal;
+    const realOutput = Math.max(0, Math.round(Number(actualCompletionTokens) || 0));
+    const realThoughts = Math.max(0, Math.round(Number(thoughtTokens) || 0));
 
-    const systemPromptTokens = Math.max(1, Math.round(base.systemPromptTokens * scale));
-    const dynamicInstructionTokens = Math.round(base.dynamicInstructionTokens * scale);
-    const liveAppStateTokens = Math.round(base.liveAppStateTokens * scale);
-    const conversationHistoryTokens = Math.round(base.conversationHistoryTokens * scale);
-    const summaryTokens = Math.round(base.summaryTokens * scale);
-    const allocated =
-      systemPromptTokens +
-      dynamicInstructionTokens +
-      liveAppStateTokens +
-      conversationHistoryTokens +
-      summaryTokens;
-    const userInputTokens = Math.max(1, realInput - allocated);
+    const allocated = TokenMetricsMonitor.allocateProportionalTokens(
+      {
+        systemPromptTokens: base.systemPromptTokens,
+        dynamicInstructionTokens: base.dynamicInstructionTokens,
+        liveAppStateTokens: base.liveAppStateTokens,
+        conversationHistoryTokens: base.conversationHistoryTokens,
+        summaryTokens: base.summaryTokens,
+        userInputTokens: base.userInputTokens
+      },
+      realInput
+    );
 
-    const totalTokens = realInput + realOutput;
+    const reportedTotal = Math.max(0, Math.round(Number(actualTotalTokens) || 0));
+    const totalTokens = Math.max(realInput + realOutput, reportedTotal);
     const estimatedCostUsd = TokenMetricsMonitor.estimateCostUsd(modelId, realInput, realOutput);
 
     return {
       inputTokens: realInput,
       outputTokens: realOutput,
+      thoughtTokens: realThoughts,
       totalTokens,
       estimatedCostUsd,
       components: {
-        systemPromptTokens,
-        dynamicInstructionTokens,
-        liveAppStateTokens,
-        conversationHistoryTokens,
-        summaryTokens,
-        userInputTokens,
-        outputTokens: realOutput
+        systemPromptTokens: allocated.systemPromptTokens,
+        dynamicInstructionTokens: allocated.dynamicInstructionTokens,
+        liveAppStateTokens: allocated.liveAppStateTokens,
+        conversationHistoryTokens: allocated.conversationHistoryTokens,
+        summaryTokens: allocated.summaryTokens,
+        userInputTokens: allocated.userInputTokens,
+        outputTokens: realOutput,
+        thoughtTokens: realThoughts
       }
     };
   }
