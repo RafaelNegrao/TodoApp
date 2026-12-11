@@ -27,6 +27,7 @@ import {
   extractAiChecklist,
   extractAiQuestions,
   extractAiUiComponents,
+  deduplicateInteractiveBlocks,
   formatQuestionAnswersMessage,
   isDestructiveAction,
   proposalRequiresPermission,
@@ -12263,22 +12264,25 @@ function initAiTranslatorPanel() {
         revealTargets.push(pointersWrap);
       }
 
-      if (isModel && Array.isArray(msg.uiComponents) && msg.uiComponents.length > 0) {
+      const { uiComponents: visibleUiComponents, checklist: visibleChecklist } =
+        deduplicateInteractiveBlocks(msg.uiComponents, msg.checklist);
+
+      if (isModel && Array.isArray(visibleUiComponents) && visibleUiComponents.length > 0) {
         const uiRenderer = new ChatUiRenderer({
           onSendMessage: txt => sendChatMessage(txt),
           onRunAction: act => runSingleAiAppAction(act, { cardRefs: new Map() }),
           onSaveSessions: () => saveChatSessions(),
           renderMarkdown: txt => renderRichChatMarkdown(txt)
         });
-        const uiEl = uiRenderer.renderList(msg.uiComponents);
+        const uiEl = uiRenderer.renderList(visibleUiComponents);
         if (uiEl) {
           row.appendChild(uiEl);
           revealTargets.push(uiEl);
         }
       }
 
-      if (isModel && msg.checklist && Array.isArray(msg.checklist.steps) && msg.checklist.steps.length > 0) {
-        const cl = msg.checklist;
+      if (isModel && visibleChecklist && Array.isArray(visibleChecklist.steps) && visibleChecklist.steps.length > 0) {
+        const cl = visibleChecklist;
         const clCard = document.createElement("div");
         clCard.className = "ai-chat-checklist-card";
 
@@ -12872,8 +12876,9 @@ function initAiTranslatorPanel() {
 
       const { cleanText: afterActionsText, proposal: rawProposal } = extractAiActionProposal(String(reply || ""));
       const { cleanText: afterQuestionsText, questionSet } = extractAiQuestions(afterActionsText);
-      const { cleanText: afterChecklistText, checklist } = extractAiChecklist(afterQuestionsText);
-      const { cleanText: rawCleanText, uiComponents } = extractAiUiComponents(afterChecklistText);
+      const { cleanText: afterChecklistText, checklist: rawChecklist } = extractAiChecklist(afterQuestionsText);
+      const { cleanText: rawCleanText, uiComponents: rawUiComponents } = extractAiUiComponents(afterChecklistText);
+      const { uiComponents, checklist } = deduplicateInteractiveBlocks(rawUiComponents, rawChecklist);
       let { proposal, cleanText } = ensureRequestedDocumentAction(text, rawProposal, rawCleanText);
 
       const userAskedForScreenPointer = sharedScreenPointerService.isExplicitPointerRequest(text);

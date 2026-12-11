@@ -109,6 +109,21 @@ export function extractAiUiComponents(rawText) {
   return { cleanText, uiComponents: components };
 }
 
+export function deduplicateInteractiveBlocks(uiComponents, checklist) {
+  const hasChecklist = Boolean(checklist && Array.isArray(checklist.steps) && checklist.steps.length > 0);
+  if (!hasChecklist || !Array.isArray(uiComponents) || uiComponents.length === 0) {
+    return {
+      uiComponents: Array.isArray(uiComponents) && uiComponents.length > 0 ? uiComponents : null,
+      checklist: hasChecklist ? checklist : null
+    };
+  }
+  const filtered = uiComponents.filter(c => String(c?.type || "").toLowerCase() !== "todo");
+  return {
+    uiComponents: filtered.length > 0 ? filtered : null,
+    checklist
+  };
+}
+
 export function extractAiChecklist(rawText) {
   const { source, cleanText, jsonStr } = extractTaggedBlock(rawText, "APP_CHECKLIST");
   if (jsonStr === null) return { cleanText, checklist: null };

@@ -5,6 +5,7 @@ import {
   extractAiChecklist,
   extractAiQuestions,
   extractAiUiComponents,
+  deduplicateInteractiveBlocks,
   formatQuestionAnswersMessage,
   isDestructiveAction,
   describeAiAction,
@@ -244,4 +245,24 @@ test("extractAiUiComponents extrai ate 3 componentes validos de [[APP_UI]]", () 
   assert.equal(uiComponents.length, 2);
   assert.equal(uiComponents[0].type, "callout");
   assert.equal(uiComponents[1].type, "suggestions");
+});
+
+test("deduplicateInteractiveBlocks remove todo redundante quando APP_CHECKLIST tambem esta presente", () => {
+  const checklist = { title: "Finalização", steps: [{ id: "step-1", text: "Passo 1", detail: "Detalhe", done: false }] };
+  const onlyTodo = deduplicateInteractiveBlocks(
+    [{ type: "todo", id: "t1", title: "Passos", items: [{ id: "i1", text: "Passo 1", checked: false }] }],
+    checklist
+  );
+  assert.equal(onlyTodo.uiComponents, null);
+  assert.equal(onlyTodo.checklist, checklist);
+
+  const mixed = deduplicateInteractiveBlocks(
+    [
+      { type: "todo", id: "t1", title: "Passos", items: [] },
+      { type: "suggestions", items: ["Próximo"] }
+    ],
+    checklist
+  );
+  assert.equal(mixed.uiComponents.length, 1);
+  assert.equal(mixed.uiComponents[0].type, "suggestions");
 });

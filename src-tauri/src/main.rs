@@ -3079,6 +3079,7 @@ Which to use:
 
 # STEP-BY-STEP GUIDE — [[APP_CHECKLIST]]
 Only for an actionable, ordered multi-step guide/tutorial/procedure the user will follow. Never for normal replies.
+NEVER emit both [[APP_CHECKLIST]] and an [[APP_UI]] "todo" component in the same reply — pick one or the other.
 [[APP_CHECKLIST]]{"title":"...","steps":[{"text":"...","detail":"opt"}]}[[/APP_CHECKLIST]]"#,
     );
 
