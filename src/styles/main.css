@@ -5158,21 +5158,22 @@ body.translator-floating-mode .ai-translate-controls-row {
   position: absolute;
   top: 6px;
   left: 10px;
-  right: 40px;
+  right: 58px;
   height: 22px;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: flex-start;
+  gap: 6px;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   pointer-events: none;
 }
 
 body.translator-floating-mode .ai-tone-bar {
-  flex: 1 1 auto;
-  width: 100%;
-  max-width: 210px;
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 175px;
   min-width: 0;
   flex-direction: row;
   align-items: center;
@@ -5187,6 +5188,20 @@ body.translator-floating-mode .ai-tone-bar {
 
 body.translator-floating-mode .ai-tone-labels {
   display: contents;
+}
+
+body.translator-floating-mode .ai-screen-translate-btn {
+  width: 24px;
+  min-width: 24px;
+  height: 22px;
+  border-radius: 6px;
+  pointer-events: auto;
+  margin-left: 2px;
+}
+
+body.translator-floating-mode .ai-screen-translate-btn svg {
+  width: 13px;
+  height: 13px;
 }
 
 body.translator-floating-mode .ai-tone-end {
@@ -5518,6 +5533,54 @@ body.chat-floating-mode .ai-chat-composer {
 .ai-dir-dropdown.open .ai-dir-trigger {
   border-color: rgba(var(--accent-strong-rgb), 0.55);
   background: rgba(var(--accent-rgb), 0.14);
+}
+
+.ai-screen-translate-btn {
+  flex: 0 0 auto;
+  width: 38px;
+  min-width: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(var(--hi-rgb), 0.04);
+  color: var(--text-strong);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+
+.ai-screen-translate-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ai-screen-translate-btn:hover:not(:disabled) {
+  border-color: rgba(var(--accent-strong-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: #38bdf8;
+}
+
+.ai-screen-translate-btn.is-active {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+
+.ai-screen-translate-btn.is-busy {
+  opacity: 0.72;
+  cursor: progress;
+  animation: aiScreenBtnPulse 1s ease-in-out infinite;
+}
+
+@keyframes aiScreenBtnPulse {
+  0%, 100% { border-color: rgba(56, 189, 248, 0.35); }
+  50% { border-color: rgba(56, 189, 248, 0.9); }
 }
 
 .ai-dir-chevron {

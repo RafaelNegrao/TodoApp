@@ -140,7 +140,7 @@
           </div>
           <div class="tasks-status-filter" id="tasksStatusFilter" role="tablist" aria-label="Status filter">
             <button class="tasks-status-pill" type="button" role="tab" data-filter="all">All</button>
-            <button class="tasks-status-pill" type="button" role="tab" data-filter="todo">TODO</button>
+            <button class="tasks-status-pill" type="button" role="tab" data-filter="todo">To Do</button>
             <button class="tasks-status-pill active" type="button" role="tab" data-filter="ongoing"
               aria-selected="true">In Progress</button>
             <button class="tasks-status-pill" type="button" role="tab" data-filter="complete">Complete</button>
@@ -189,7 +189,7 @@
                 <label class="overlay-field-item">
                   <span class="overlay-field-label">Status</span>
                   <select id="overlayStatusInput">
-                    <option value="todo">TODO</option>
+                    <option value="todo">To Do</option>
                     <option value="ongoing">In Progress</option>
                     <option value="complete">Complete</option>
                   </select>
@@ -431,6 +431,15 @@
                   </button>
                 </div>
               </div>
+
+              <button class="ai-screen-translate-btn" id="aiTranslateScreenBtn" type="button"
+                title="Traduzir toda a tela (no idioma e tom selecionados)" aria-label="Traduzir toda a tela">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" rx="2.2" />
+                  <path d="M8 21h8" />
+                  <path d="M12 17v4" />
+                </svg>
+              </button>
             </div>
 
             <div class="ai-translate-boxes-wrap">
@@ -593,7 +602,7 @@
         <label>
           <span>Status</span>
           <select id="tepStatusInput">
-            <option value="todo">TODO</option>
+            <option value="todo">To Do</option>
             <option value="ongoing">In Progress</option>
             <option value="complete">Complete</option>
           </select>
@@ -921,7 +930,7 @@
           <label>
             <span>Status</span>
             <select id="canvasStatusInput">
-              <option value="todo">TODO</option>
+              <option value="todo">To Do</option>
               <option value="ongoing">In Progress</option>
               <option value="complete">Complete</option>
             </select>

@@ -106,7 +106,7 @@ const LINK_ARROW_HALF_WIDTH = 8;
 
 const STATUS_ORDER = ["ongoing", "stopped", "complete"];
 const STATUS_META = {
-  todo: { label: "TODO" },
+  todo: { label: "To Do" },
   ongoing: { label: "In Progress" },
   stopped: { label: "Stopped" },
   complete: { label: "Complete" }
@@ -10131,6 +10131,7 @@ function initAiTranslatorPanel() {
   const trInput = document.getElementById("aiTranslateInput");
   const trClearBtn = document.getElementById("aiTranslateClearBtn");
   const trRunBtn = document.getElementById("aiTranslateRunBtn");
+  const trScreenBtn = document.getElementById("aiTranslateScreenBtn");
   const trFlipDirBtn = document.getElementById("aiFlipDirBtn");
   const trInputWatermark = document.getElementById("aiInputLangWatermark");
   const trOutputWatermark = document.getElementById("aiOutputLangWatermark");
@@ -10481,9 +10482,6 @@ function initAiTranslatorPanel() {
     { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Lite", desc: "Leve e econômico" },
     { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Lite", desc: "Respostas ultrarrápidas" },
     { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Lite", desc: "Baixo custo de tokens" },
-    { value: "gemini-robotics-er-2-preview", label: "Gemini Robotics ER 2", desc: "Raciocínio espacial (preview)" },
-    { value: "gemma-4-26b-a4b-it", label: "Gemma 4 26B", desc: "Modelo aberto 26B · cota alta" },
-    { value: "gemma-4-31b-it", label: "Gemma 4 31B", desc: "Modelo aberto 31B" },
     { value: "gemini-4-neon", label: "Gemini 4 Neon", desc: "Nova geração 4 (sem cota publicada)" },
     { value: "gemini-4-carbon", label: "Gemini 4 Carbon", desc: "Nova geração 4 (sem cota publicada)" },
     { value: "gemini-4-argon", label: "Gemini 4 Argon", desc: "Nova geração 4 (sem cota publicada)" },
@@ -11031,6 +11029,78 @@ function initAiTranslatorPanel() {
 
   syncDirectionUi();
   applyTranslatorModeUi();
+
+  let screenTranslateBusy = false;
+  let screenTranslateOpen = false;
+
+  const syncScreenTranslateBtn = () => {
+    if (!trScreenBtn) return;
+    trScreenBtn.classList.toggle("is-busy", screenTranslateBusy);
+    trScreenBtn.classList.toggle("is-active", screenTranslateOpen);
+    trScreenBtn.disabled = screenTranslateBusy;
+    trScreenBtn.title = screenTranslateBusy
+      ? "Traduzindo tela..."
+      : screenTranslateOpen
+        ? "Fechar tradução da tela (Esc)"
+        : "Traduzir toda a tela (no idioma e tom selecionados)";
+  };
+
+  const listenTauriEvent = window.__TAURI__?.event?.listen;
+  if (typeof listenTauriEvent === "function") {
+    listenTauriEvent("screen-translate-closed", () => {
+      screenTranslateOpen = false;
+      screenTranslateBusy = false;
+      syncScreenTranslateBtn();
+    }).catch(() => {});
+  }
+
+  trScreenBtn?.addEventListener("click", async () => {
+    if (!invoke || screenTranslateBusy) return;
+    if (screenTranslateOpen) {
+      try {
+        await invoke("close_screen_translate_overlay");
+      } catch (_) {}
+      screenTranslateOpen = false;
+      syncScreenTranslateBtn();
+      return;
+    }
+
+    screenTranslateBusy = true;
+    syncScreenTranslateBtn();
+    setTranslateStatus("busy", "Traduzindo tela...");
+
+    try {
+      const result = await invoke("translate_screen_overlay", {
+        direction: currentDirection,
+        formality,
+        apiKey: localStorage.getItem(GEMINI_API_KEY_STORAGE) || null
+      });
+      screenTranslateOpen = true;
+      const count = Number(result?.block_count) || 0;
+      const langLabel = result?.target_lang_label || currentDirection;
+      setTranslateStatus(
+        "ready",
+        count > 0 ? `Tela traduzida (${count} blocos · ${langLabel})` : `Sem texto novo (${langLabel})`
+      );
+      persistenceService.logAiActivity({
+        kind: "screen_translate",
+        model: "gemini-vision",
+        status: "ok",
+        summary: `Tradução da tela (${langLabel} · ${describeFormalityLabel(formality)})`,
+        detail: `${count} blocos traduzidos na tela`,
+        promptTokens: Number(result?.prompt_tokens) || 0,
+        completionTokens: Number(result?.completion_tokens) || 0,
+        totalTokens: Number(result?.total_tokens) || 0
+      });
+    } catch (err) {
+      screenTranslateOpen = false;
+      const msg = String(err?.message || err);
+      setTranslateStatus("error", msg.slice(0, 72));
+    } finally {
+      screenTranslateBusy = false;
+      syncScreenTranslateBtn();
+    }
+  });
 
   function setTranslateStatus(stateName, label) {
     const isBusy = stateName === "busy";

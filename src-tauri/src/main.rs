@@ -2,11 +2,18 @@
 
 mod db;
 mod screen_pointer;
+mod screen_translate;
 
 use screen_pointer::{
     encode_rgb_buffer_to_png, get_screen_pointer_payload, hide_screen_pointer,
     show_screen_pointer, CapturedMonitorBounds, CapturedScreenFrame, ScreenPointerState,
     ScreenPointerTarget, ScreenVisualGrounder,
+};
+use screen_translate::{
+    close_screen_translate_overlay, configure_windows_interactive_overlay,
+    get_screen_translate_payload, open_or_update_screen_translate_window,
+    ScreenTranslateResult, ScreenTranslateService, ScreenTranslateState,
+    SCREEN_TRANSLATE_WINDOW_LABEL,
 };
 
 use std::env;
@@ -1166,9 +1173,8 @@ fn gemini_translate_agent() -> &'static ureq::Agent {
 
 // Cascata do tradutor (ordem de prioridade por velocidade + maior cota diaria):
 // 1. Rapidos com alta cota (500 RPD): gemini-3.1-flash-lite, gemini-3.5-flash-lite
-// 2. Fallbacks rapidos (20 RPD): 3-flash, 3.6-flash, 4-hydrogen, 3.8-flash, robotics-er-2
-// 3. Cota gigante de seguranca (14.4K RPD): gemma-4-26b-a4b-it, gemma-4-31b-it
-// 4. Novos modelos sem cota publicada (neon, carbon, argon) e modelos legados como ultimo recurso
+// 2. Fallbacks rapidos (20 RPD): 3-flash, 3.6-flash, 4-hydrogen, 3.8-flash
+// 3. Novos modelos sem cota publicada (neon, carbon, argon) e modelos legados como ultimo recurso
 // Modelos indisponiveis/sem cota na chave sao pulados automaticamente (404/429 -> cooldown).
 const GEMINI_MODEL_CASCADE: &[&str] = &[
     "gemini-3.1-flash-lite",
@@ -1179,19 +1185,13 @@ const GEMINI_MODEL_CASCADE: &[&str] = &[
     "gemini-3.6-flash",
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
-    "gemini-robotics-er-2-preview",
     "gemini-flash-latest",
-    "gemma-4-26b-a4b-it",
-    "gemma-4-31b-it",
     "gemini-4-neon",
     "gemini-4-carbon",
     "gemini-4-argon",
     "gemini-2.5-pro",
     "gemini-3.1-pro-preview",
     "gemini-pro-latest",
-    "gemma-3-27b-it",
-    "gemma-3-12b-it",
-    "gemma-3-4b-it",
 ];
 
 const SIDE_CHAT_MODEL_CASCADE: &[&str] = &[
@@ -1204,9 +1204,6 @@ const SIDE_CHAT_MODEL_CASCADE: &[&str] = &[
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
-    "gemini-robotics-er-2-preview",
-    "gemma-4-26b-a4b-it",
-    "gemma-4-31b-it",
     "gemini-4-neon",
     "gemini-4-carbon",
     "gemini-4-argon",
@@ -1219,7 +1216,6 @@ const VISION_GROUNDING_MODELS: &[&str] = &[
     "gemini-flash-latest",
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
-    "gemini-robotics-er-2-preview",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
@@ -1316,7 +1312,7 @@ fn discover_available_gemini_models(key: &str) -> Vec<String> {
             flash.push(name.to_string());
         } else if lower.contains("pro") {
             pro.push(name.to_string());
-        } else if lower.starts_with("gemini-") || lower.starts_with("gemma-") {
+        } else if lower.starts_with("gemini-") {
             other.push(name.to_string());
         }
     }
@@ -1375,7 +1371,6 @@ fn clear_model_cooldown(model: &str) {
 fn model_daily_quota_label(model: &str) -> &'static str {
     match model {
         "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite" | "gemini-2.5-flash-lite" => "500/dia",
-        "gemma-4-31b-it" | "gemma-4-26b-a4b-it" => "14.4k/dia",
         "gemini-4-neon" | "gemini-4-carbon" | "gemini-4-argon" | "gemini-3.1-pro-preview" => {
             "limite variável"
         }
@@ -1579,37 +1574,6 @@ fn is_gemini_supported_inline_mime(mime: &str) -> bool {
             | "video/wmv"
             | "video/3gpp"
     )
-}
-
-fn is_gemma_supported_inline_mime(mime: &str) -> bool {
-    let m = mime.trim().to_lowercase();
-    matches!(m.as_str(), "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif")
-}
-
-fn sanitize_payload_for_gemma(mut payload: serde_json::Value) -> serde_json::Value {
-    if let Some(obj) = payload.as_object_mut() {
-        obj.remove("tools");
-    }
-    if let Some(contents) = payload.get_mut("contents").and_then(|c| c.as_array_mut()) {
-        for entry in contents.iter_mut() {
-            if let Some(parts) = entry.get_mut("parts").and_then(|p| p.as_array_mut()) {
-                for part in parts.iter_mut() {
-                    let unsupported_mime = part
-                        .get("inlineData")
-                        .and_then(|d| d.get("mimeType"))
-                        .and_then(|m| m.as_str())
-                        .filter(|mime| !is_gemma_supported_inline_mime(mime))
-                        .map(|m| m.to_string());
-                    if let Some(mime) = unsupported_mime {
-                        *part = serde_json::json!({
-                            "text": format!("[Anexo binário ({mime}) não suportado diretamente por este modelo de fallback]")
-                        });
-                    }
-                }
-            }
-        }
-    }
-    payload
 }
 
 fn truncate_utf8_chars(input: &str, max_chars: usize) -> String {
@@ -1942,18 +1906,13 @@ fn execute_gemini_fast_payload_with_model(
     if let Some(obj) = payload_compact.as_object_mut() {
         obj.remove("tools");
     }
-    let payload_gemma = sanitize_payload_for_gemma(payload_compat.clone());
-    let payload_gemma_compact = sanitize_payload_for_gemma(fold_system_instruction_into_user(
-        compact_payload_for_token_budget(&payload_no_tools, 5000, true),
-    ));
 
-    let has_av_media = payload_contains_audio_or_video(&payload);
     let mut tried = std::collections::HashSet::<String>::new();
     let filtered_models: Vec<String> = models
         .iter()
         .filter(|m| !is_deprecated_gemini_model(m))
+        .filter(|m| !m.starts_with("gemma-"))
         .filter(|m| strict_side_chat_models || !is_model_marked_unavailable(m))
-        .filter(|m| !has_av_media || !m.starts_with("gemma-"))
         .cloned()
         .collect();
     let (mut ready_queue, mut cooling_queue) = partition_models_by_availability(filtered_models);
@@ -1971,7 +1930,7 @@ fn execute_gemini_fast_payload_with_model(
                 let fresh: Vec<String> = discover_available_gemini_models(key)
                     .into_iter()
                     .filter(|m| !tried.contains(m))
-                    .filter(|m| !has_av_media || !m.starts_with("gemma-"))
+                    .filter(|m| !m.starts_with("gemma-"))
                     .collect();
                 if !fresh.is_empty() {
                     let (fresh_ready, fresh_cooling) = partition_models_by_availability(fresh);
@@ -2013,9 +1972,8 @@ fn execute_gemini_fast_payload_with_model(
             .map(|gc| gc.get("thinkingConfig").is_some() || gc.get("responseMimeType").is_some())
             .unwrap_or(false);
 
-        let candidates: Vec<&serde_json::Value> = if model.starts_with("gemma-") {
-            vec![&payload_gemma_compact, &payload_gemma]
-        } else if !has_custom_thinking_or_schema && model_prefers_minimal_thinking(&model) {
+        let candidates: Vec<&serde_json::Value> =
+            if !has_custom_thinking_or_schema && model_prefers_minimal_thinking(&model) {
             if has_tools {
                 vec![
                     &payload_fast_think,
@@ -2500,6 +2458,145 @@ async fn capture_current_monitor_png(
         }
 
         Ok(png_b64)
+    }
+}
+
+#[tauri::command]
+async fn translate_screen_overlay(
+    app: tauri::AppHandle,
+    floating_state: State<'_, FloatingTranslatorState>,
+    translate_state: State<'_, ScreenTranslateState>,
+    direction: Option<String>,
+    formality: Option<u32>,
+    api_key: Option<String>,
+) -> Result<ScreenTranslateResult, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, floating_state, translate_state, direction, formality, api_key);
+        Err("Tradução de tela disponivel apenas no Windows".to_string())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let dir = direction.unwrap_or_else(|| "auto".to_string());
+        let tone = formality.unwrap_or(40).min(100);
+        let (key, fallback_models) = resolve_gemini_key_and_models(api_key)?;
+
+        // Esconde um overlay anterior de traducao para capturar o conteudo limpo da tela
+        if let Some(existing_overlay) = app.get_webview_window(SCREEN_TRANSLATE_WINDOW_LABEL) {
+            let _ = existing_overlay.hide();
+            thread::sleep(Duration::from_millis(45));
+        }
+
+        let raw_hwnd = app
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize)
+            .unwrap_or(0);
+        let is_floating = floating_state
+            .0
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false);
+
+        let frame = tauri::async_runtime::spawn_blocking(move || {
+            win_screen_snapshot::capture_monitor_frame(raw_hwnd, is_floating)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let bounds = frame.bounds;
+        let loading_payload = {
+            let mut guard = translate_state.0.lock().unwrap_or_else(|e| e.into_inner());
+            guard.begin_loading(&dir, tone, bounds)
+        };
+        let expected_gen = loading_payload.generation;
+
+        let initial_client_bounds =
+            open_or_update_screen_translate_window(&app, bounds, &loading_payload)?;
+
+        let fast_screen_models = [
+            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-3-flash-preview",
+        ];
+        let mut models: Vec<String> = fast_screen_models
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        for m in VISION_GROUNDING_MODELS {
+            if !models.iter().any(|existing| existing == m) {
+                models.push((*m).to_string());
+            }
+        }
+        for m in fallback_models {
+            if !m.starts_with("gemma-") && !models.iter().any(|existing| existing == &m) {
+                models.push(m);
+            }
+        }
+        let ordered_models = order_models_by_availability(models);
+        let compact_vision_b64 = ScreenTranslateService::encode_frame_for_vision(&frame, 1600);
+        let vision_payload =
+            ScreenTranslateService::build_vision_payload(&compact_vision_b64, &dir, tone);
+
+        let vision_result = tauri::async_runtime::spawn_blocking(move || {
+            execute_gemini_fast_payload_with_model(&key, &ordered_models, vision_payload, false)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        match vision_result {
+            Ok((raw_json, _model, usage)) => {
+                let raw_blocks = ScreenTranslateService::parse_translated_blocks(&raw_json, &frame);
+                let live_client_bounds = app
+                    .get_webview_window(SCREEN_TRANSLATE_WINDOW_LABEL)
+                    .and_then(|win| configure_windows_interactive_overlay(&win, bounds))
+                    .or(initial_client_bounds);
+                let calibrated_blocks =
+                    ScreenTranslateService::calibrate_blocks(&raw_blocks, bounds, live_client_bounds);
+
+                let ready_payload = {
+                    let mut guard = translate_state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.set_ready(expected_gen, raw_blocks, calibrated_blocks)
+                };
+
+                if let Some(payload) = ready_payload {
+                    let block_count = payload.blocks.len();
+                    let target_lang_label = payload.target_lang_label.clone();
+                    let tone_label = payload.tone_label.clone();
+                    let _ = app.emit("screen-translate-update", &payload);
+                    Ok(ScreenTranslateResult {
+                        block_count,
+                        target_lang_label,
+                        tone_label,
+                        prompt_tokens: usage.prompt_tokens,
+                        completion_tokens: usage.completion_tokens,
+                        total_tokens: usage.total_tokens,
+                    })
+                } else {
+                    Ok(ScreenTranslateResult {
+                        block_count: 0,
+                        target_lang_label: loading_payload.target_lang_label,
+                        tone_label: loading_payload.tone_label,
+                        prompt_tokens: usage.prompt_tokens,
+                        completion_tokens: usage.completion_tokens,
+                        total_tokens: usage.total_tokens,
+                    })
+                }
+            }
+            Err(err) => {
+                let err_payload = {
+                    let mut guard = translate_state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.set_error(expected_gen, err.clone())
+                };
+                if let Some(payload) = err_payload {
+                    let _ = app.emit("screen-translate-update", &payload);
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -5843,29 +5940,6 @@ fn upload_gemini_media_file(
     Ok((file_name, file_uri))
 }
 
-fn payload_contains_audio_or_video(payload: &serde_json::Value) -> bool {
-    let Some(contents) = payload.get("contents").and_then(|c| c.as_array()) else {
-        return false;
-    };
-    for entry in contents {
-        let Some(parts) = entry.get("parts").and_then(|p| p.as_array()) else {
-            continue;
-        };
-        for part in parts {
-            let mime = part
-                .get("inlineData")
-                .or_else(|| part.get("fileData"))
-                .and_then(|d| d.get("mimeType"))
-                .and_then(|m| m.as_str())
-                .unwrap_or("");
-            if mime.starts_with("audio/") || mime.starts_with("video/") {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 #[cfg(target_os = "windows")]
 fn extract_audio_only_m4a_from_video(video_path: &Path) -> Result<PathBuf, String> {
     use std::ffi::OsStr;
@@ -7776,6 +7850,7 @@ fn main() {
             app.manage(DesktopAiFabState::default());
             app.manage(ReminderOverlayState::default());
             app.manage(ScreenPointerState::default());
+            app.manage(ScreenTranslateState::default());
 
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
@@ -7865,6 +7940,9 @@ fn main() {
             get_screen_pointer_payload,
             show_screen_pointer,
             hide_screen_pointer,
+            translate_screen_overlay,
+            get_screen_translate_payload,
+            close_screen_translate_overlay,
             transcribe_audio_gemini,
             transcribe_attachment_zoom_summary,
             ask_ai_about_media,
@@ -7956,7 +8034,7 @@ mod gemini_failover_tests {
     }
 
     #[test]
-    fn sanitizes_non_image_inline_data_for_gemma_and_compacts_old_turns() {
+    fn compacts_old_turns_for_token_budget() {
         let payload = serde_json::json!({
             "contents": [
                 {
@@ -7975,10 +8053,6 @@ mod gemini_failover_tests {
                 }
             ]
         });
-
-        let gemma = sanitize_payload_for_gemma(payload.clone());
-        assert!(gemma["contents"][0]["parts"][0]["text"].is_string());
-        assert!(gemma["contents"][1]["parts"][0]["inlineData"].is_object());
 
         let compact = compact_payload_for_token_budget(&payload, 500, true);
         assert!(compact["contents"][0]["parts"][0]["text"].is_string());
