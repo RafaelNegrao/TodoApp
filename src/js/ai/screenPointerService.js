@@ -40,7 +40,7 @@ export class ScreenPointerService {
     const targets = (Array.isArray(rawBackendTargets) ? rawBackendTargets : [])
       .map(item => this.normalizeSingleTarget(item))
       .filter(Boolean)
-      .slice(0, 8);
+      .slice(0, 4);
     if (!targets.length) return null;
 
     const durationMs = this.resolveDurationMs(rawDurationMs);
@@ -65,9 +65,14 @@ export class ScreenPointerService {
         el.onerror = reject;
         el.src = rawDataUrl;
       });
-      const w = img.naturalWidth || img.width;
-      const h = img.naturalHeight || img.height;
-      if (!w || !h) return rawDataUrl;
+      const srcW = img.naturalWidth || img.width;
+      const srcH = img.naturalHeight || img.height;
+      if (!srcW || !srcH) return rawDataUrl;
+
+      const MAX_SNAPSHOT_DIM = 3840;
+      const downscale = Math.min(1, MAX_SNAPSHOT_DIM / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * downscale));
+      const h = Math.max(1, Math.round(srcH * downscale));
 
       const canvas = document.createElement("canvas");
       canvas.width = w;
@@ -75,11 +80,15 @@ export class ScreenPointerService {
       const ctx = canvas.getContext("2d");
       if (!ctx) return rawDataUrl;
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, 0, 0, w, h);
 
-      const scale = Math.max(0.85, w / 960);
+      const encodeSharpSnapshot = () => canvas.toDataURL("image/png");
+
+      const scale = Math.max(1, w / 1280);
       const list = Array.isArray(targets) ? targets : [];
-      if (!list.length) return canvas.toDataURL("image/jpeg", 0.88);
+      if (!list.length) return encodeSharpSnapshot();
 
       // Camada sutil de spotlight: escurece levemente o resto da tela para destacar os alvos imediatamente
       const maskCanvas = document.createElement("canvas");
@@ -157,42 +166,40 @@ export class ScreenPointerService {
 
         const cx = xRatio * w;
         const cy = yRatio * h;
-        const ringR = 28 * scale;
+        const baseR = 22 * scale;
 
         ctx.save();
-        // Halo externo amplo de alto contraste
+        // Ondas concêntricas de propagação (sem seta)
+        [
+          { radius: baseR * 2.15, width: 2.0 * scale, alpha: 0.24 },
+          { radius: baseR * 1.55, width: 2.6 * scale, alpha: 0.48 }
+        ].forEach(wave => {
+          ctx.beginPath();
+          ctx.arc(cx, cy, wave.radius, 0, Math.PI * 2);
+          ctx.lineWidth = wave.width;
+          ctx.strokeStyle = `rgba(56, 189, 248, ${wave.alpha})`;
+          ctx.stroke();
+        });
+
+        // Contorno escuro para contraste em fundos claros
         ctx.beginPath();
-        ctx.arc(cx, cy, ringR * 1.55, 0, Math.PI * 2);
-        ctx.lineWidth = 2.6 * scale;
-        ctx.strokeStyle = "rgba(0, 240, 255, 0.45)";
+        ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+        ctx.lineWidth = 6.2 * scale;
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.72)";
         ctx.stroke();
 
-        // Contorno escuro para garantir contraste em fundos claros ou azuis (ex: logo Windows)
+        // Anel central de propagação ciano nítido
         ctx.beginPath();
-        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-        ctx.lineWidth = 7.5 * scale;
-        ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
-        ctx.stroke();
-
-        // Anel principal ciano brilhante bem visivel
-        ctx.beginPath();
-        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-        ctx.lineWidth = 4.2 * scale;
-        ctx.strokeStyle = "#00f0ff";
-        ctx.shadowColor = "rgba(0, 240, 255, 0.95)";
-        ctx.shadowBlur = 16 * scale;
-        ctx.stroke();
-
-        // Borda interna branca nitida para destaque extra
-        ctx.beginPath();
-        ctx.arc(cx, cy, ringR - 2.2 * scale, 0, Math.PI * 2);
-        ctx.lineWidth = 1.4 * scale;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+        ctx.lineWidth = 3.4 * scale;
+        ctx.strokeStyle = "#38bdf8";
+        ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
+        ctx.shadowBlur = 12 * scale;
         ctx.stroke();
         ctx.restore();
       });
 
-      return canvas.toDataURL("image/jpeg", 0.9);
+      return encodeSharpSnapshot();
     } catch (_) {
       return rawDataUrl;
     }
@@ -257,7 +264,7 @@ export class ScreenPointerService {
     return rawList
       .map(item => this.normalizeSingleTarget(item))
       .filter(Boolean)
-      .slice(0, 8);
+      .slice(0, 4);
   }
 
   normalizeSingleTarget(rawTarget) {

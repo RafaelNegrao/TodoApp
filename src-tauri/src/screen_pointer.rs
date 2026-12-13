@@ -274,7 +274,8 @@ impl ScreenVisualGrounder {
             return Vec::new();
         }
 
-        let limited: Vec<CoarseTarget> = coarse_targets.into_iter().take(8).collect();
+        let max_targets = if Self::wants_multiple_targets(user_context) { 4 } else { 1 };
+        let limited: Vec<CoarseTarget> = coarse_targets.into_iter().take(max_targets).collect();
 
         std::thread::scope(|scope| {
             let handles: Vec<_> = limited
@@ -284,7 +285,7 @@ impl ScreenVisualGrounder {
                     scope.spawn(move || {
                         let bw = coarse.box_rect[3] - coarse.box_rect[1];
                         let bh = coarse.box_rect[2] - coarse.box_rect[0];
-                        let should_zoom_refine = idx < 6 && bw < 0.42 && bh < 0.42;
+                        let should_zoom_refine = idx < 4 && bw < 0.42 && bh < 0.42;
 
                         let refined_box = if should_zoom_refine {
                             Self::run_fine_crop_stage(
@@ -317,6 +318,48 @@ impl ScreenVisualGrounder {
         })
     }
 
+    fn wants_multiple_targets(user_context: &str) -> bool {
+        let current_request = user_context
+            .rsplit("Current user request:")
+            .next()
+            .unwrap_or(user_context)
+            .to_lowercase();
+        const PLURAL_TARGET_MARKERS: &[&str] = &[
+            "todos os",
+            "todas as",
+            "quais botões",
+            "quais botoes",
+            "quais ícones",
+            "quais icones",
+            "quais campos",
+            "quais opções",
+            "quais opcoes",
+            "quais erros",
+            "onde estão",
+            "onde estao",
+            "os dois",
+            "as duas",
+            "os botões",
+            "os botoes",
+            "os campos",
+            "os erros",
+            "vários",
+            "varios",
+            "ambos",
+            "cada um",
+            "all errors",
+            "all buttons",
+            "where are",
+            "both buttons",
+            "multiple",
+            "which buttons",
+            "which fields",
+        ];
+        PLURAL_TARGET_MARKERS
+            .iter()
+            .any(|marker| current_request.contains(marker))
+    }
+
     fn run_coarse_stage<F>(
         overview_mime: &str,
         overview_b64: &str,
@@ -326,15 +369,21 @@ impl ScreenVisualGrounder {
     where
         F: Fn(serde_json::Value) -> Result<String, String>,
     {
+        let allow_multiple = Self::wants_multiple_targets(user_context);
+        let multiplicity_rule = if allow_multiple {
+            "2. The user explicitly asked for multiple items: return ONLY those requested items (max 4), ordered by relevance. Do NOT add extra unrequested UI elements."
+        } else {
+            "2. CRITICAL: Return ONLY 1 target — the single exact UI element the user asked to locate. NEVER include extra neighboring buttons, headers, parent containers, or unrequested elements."
+        };
         let prompt = format!(
             "You are a precision UI screen-grounding model analyzing a live screenshot of the user's computer monitor.\n\
              User request context:\n\"\"\"\n{user_context}\n\"\"\"\n\n\
              Task:\n\
-             1. Identify ALL visible UI elements, buttons, icons, tabs, menus, fields, errors, text lines, or regions on this screen that answer or guide the user's request.\n\
-             2. CRITICAL: If the user asks about multiple items, all errors, several buttons, a list of options, or a multi-step action, return EVERY matching target (up to 8 targets), NOT just one!\n\
-             3. Only return {{\"relevant\": false, \"targets\": []}} if the user's request is completely unrelated to anything visible on this screenshot.\n\
+             1. Identify ONLY the exact visible UI element (button, icon, tab, menu, field, error, or text) that directly answers the user's current request.\n\
+             {multiplicity_rule}\n\
+             3. Return {{\"relevant\": false, \"targets\": []}} if the requested element is NOT visible on this screenshot or the request is unrelated to locating something on screen.\n\
              4. Return JSON in this exact format:\n\
-                {{\"relevant\": true, \"targets\": [{{\"box_2d\": [120, 40, 155, 130], \"item\": \"short description of element 1\"}}, {{\"box_2d\": [280, 620, 315, 740], \"item\": \"short description of element 2\"}}]}}\n\
+                {{\"relevant\": true, \"targets\": [{{\"box_2d\": [120, 40, 155, 130], \"item\": \"short description of exact target\"}}]}}\n\
              Strict coordinate rules:\n\
              - `box_2d` MUST be 4 integers `[ymin, xmin, ymax, xmax]` in normalized 0..1000 scale ([0,0] = top-left of image, [1000,1000] = bottom-right of image).\n\
              - Order is strictly: top (`ymin`), left (`xmin`), bottom (`ymax`), right (`xmax`).\n\
@@ -399,7 +448,7 @@ impl ScreenVisualGrounder {
                     .to_string();
                 Some(CoarseTarget { box_rect, item })
             })
-            .take(8)
+            .take(4)
             .collect()
     }
 

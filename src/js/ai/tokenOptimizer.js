@@ -78,10 +78,10 @@ export class PromptModuleRegistry {
 
       [MODULE_IDS.TASKS]: [
         "TASKS, USERS & ALARMS/REMINDERS:",
-        "- Hierarchy: Users -> Tasks (status: ongoing|stopped|complete, priority: low|normal|high|urgent, criticality: 0|1|2, startDate, endDate, reminder).",
+        "- Hierarchy: Users -> Tasks (status: todo|ongoing|complete, priority: low|normal|high|urgent, criticality: 0|1|2, startDate, endDate, reminder).",
         "- Schemas:",
         "  * {\"type\":\"create_task\",\"title\":\"...\",\"priority\":\"low|normal|high|urgent\",\"startDate\":\"YYYY-MM-DD\",\"endDate\":\"YYYY-MM-DD\"}",
-        "  * {\"type\":\"update_task\",\"taskId\":\"...\",\"title\":\"...\",\"status\":\"ongoing|stopped|complete\",\"priority\":\"low|normal|high|urgent\",\"criticality\":0|1|2}",
+        "  * {\"type\":\"update_task\",\"taskId\":\"...\",\"title\":\"...\",\"status\":\"todo|ongoing|complete\",\"priority\":\"low|normal|high|urgent\",\"criticality\":0|1|2}",
         "  * {\"type\":\"set_task_reminder\",\"taskId\":\"opt\",\"mode\":\"alarm|notification\",\"dateTime\":\"YYYY-MM-DDTHH:MM\",\"inMinutes\":15,\"repeat\":\"none|daily|weekdays|weekly|interval\",\"intervalMinutes\":30,\"note\":\"...\"}",
         "  * {\"type\":\"remove_task_reminder\",\"taskId\":\"opt\"}",
         "  * {\"type\":\"select_task\",\"taskId\":\"...\",\"taskTitle\":\"...\"} | {\"type\":\"delete_task\",\"taskId\":\"...\"} | {\"type\":\"duplicate_task\",\"taskId\":\"...\"}",
@@ -147,7 +147,7 @@ export class PromptModuleRegistry {
 
       [MODULE_IDS.SETTINGS]: [
         "SETTINGS & TOOLS:",
-        "  * {\"type\":\"set_status_filter\",\"filter\":\"all|ongoing|stopped|complete\"} | {\"type\":\"open_translator\",\"floating\":true|false} | {\"type\":\"open_attachments\",\"open\":true|false} | {\"type\":\"open_settings\"}",
+        "  * {\"type\":\"set_status_filter\",\"filter\":\"all|todo|ongoing|complete\"} | {\"type\":\"open_translator\",\"floating\":true|false} | {\"type\":\"open_attachments\",\"open\":true|false} | {\"type\":\"open_settings\"}",
         "  * {\"type\":\"update_settings\",\"theme\":\"claude-dark|light-claude|dracula\",\"cardFontSize\":14,\"linkStyle\":\"orthogonal|bezier\",\"linkArrows\":true|false,\"translatorMode\":\"auto|manual\",\"aiIconStyle\":\"dodecahedron|flat-eyes\",\"aiIconColor\":\"#6366f1\",\"alarmSound\":\"crystal|chime|pulse|bell\",\"screenShareProtection\":true|false}"
       ].join("\n"),
 

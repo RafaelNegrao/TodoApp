@@ -39,231 +39,139 @@
       transition: opacity 320ms ease;
     }
 
-    /* Moldura clean cravada simetricamente no centro exato (centerX%, centerY%) */
+    /* Moldura sutil ao redor do elemento alvo, sem setas */
     .pointer-highlight-box {
       position: absolute;
-      min-width: 26px;
-      min-height: 22px;
+      min-width: 24px;
+      min-height: 20px;
       transform: translate(-50%, -50%);
-      border-radius: 8px;
-      border: 2.2px solid #38bdf8;
+      border-radius: 10px;
+      border: 2px solid rgba(56, 189, 248, 0.92);
       background: rgba(56, 189, 248, 0.08);
       box-shadow:
-        0 0 0 1.5px rgba(15, 23, 42, 0.52),
-        0 0 20px rgba(56, 189, 248, 0.62);
-      animation: boxBreath 1.4s ease-in-out infinite;
+        0 0 0 1.5px rgba(15, 23, 42, 0.45),
+        0 0 18px rgba(56, 189, 248, 0.55);
+      animation: boxBreath 1.6s ease-in-out infinite;
     }
 
-    .pointer-highlight-box::after {
-      content: "";
+    /* Ondas de propagação retangulares saindo da moldura */
+    .box-wave {
       position: absolute;
-      inset: -6px;
+      inset: -2px;
       border-radius: 12px;
-      border: 1.5px solid rgba(56, 189, 248, 0.45);
-      animation: boxRipple 1.5s ease-out infinite;
+      border: 2px solid rgba(56, 189, 248, 0.85);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+      opacity: 0;
+      animation: boxPropagate 1.95s cubic-bezier(0.16, 1, 0.3, 1) infinite;
     }
 
-    /* Seta clean centralizada na borda inferior (ou superior) da moldura */
-    .box-chevron {
-      position: absolute;
-      left: 50%;
-      top: calc(100% + 5px);
-      width: 22px;
-      height: 22px;
-      margin-left: -11px;
-      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.62));
-      animation: chevronBounceUp 0.9s ease-in-out infinite;
+    .box-wave.w2 {
+      animation-delay: 0.65s;
     }
 
-    .box-chevron.is-above {
-      top: auto;
-      bottom: calc(100% + 5px);
-      animation-name: chevronBounceDown;
+    .box-wave.w3 {
+      animation-delay: 1.3s;
     }
 
-    .box-chevron.is-above svg {
-      transform: scaleY(-1);
-    }
-
-    /* Âncora pontual exata em (x%, y%) */
+    /* Âncora central de propagação radial */
     .target-anchor {
       position: absolute;
       width: 0;
       height: 0;
     }
 
-    .target-ring {
+    .ripple-wave {
       position: absolute;
       left: 0;
       top: 0;
-      width: 30px;
-      height: 30px;
-      transform: translate(-50%, -50%);
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
-      border: 2.2px solid #38bdf8;
-      background: rgba(56, 189, 248, 0.12);
+      border: 2.4px solid #38bdf8;
+      background: radial-gradient(circle, rgba(56, 189, 248, 0.22) 0%, rgba(56, 189, 248, 0) 70%);
       box-shadow:
-        0 0 0 1.5px rgba(15, 23, 42, 0.5),
-        0 0 16px rgba(56, 189, 248, 0.72);
-      animation: targetPulse 1.35s ease-out infinite;
+        0 0 0 1px rgba(15, 23, 42, 0.38),
+        0 0 16px rgba(56, 189, 248, 0.65);
+      transform: translate(-50%, -50%) scale(0.35);
+      opacity: 0;
+      animation: radialPropagate 1.95s cubic-bezier(0.16, 1, 0.3, 1) infinite;
     }
 
-    .target-dot {
+    .ripple-wave.w2 {
+      animation-delay: 0.65s;
+    }
+
+    .ripple-wave.w3 {
+      animation-delay: 1.3s;
+    }
+
+    .target-core {
       position: absolute;
       left: 0;
       top: 0;
-      width: 8px;
-      height: 8px;
+      width: 12px;
+      height: 12px;
       transform: translate(-50%, -50%);
       border-radius: 50%;
-      background: #38bdf8;
-      border: 1.5px solid #0f172a;
-      box-shadow: 0 0 10px rgba(56, 189, 248, 0.95);
-    }
-
-    .pointer-cursor-wrap {
-      position: absolute;
-      left: 1px;
-      top: 1px;
-      width: 25px;
-      height: 25px;
-      animation: cursorNudge 0.9s ease-in-out infinite;
-    }
-
-    .pointer-cursor-wrap.flip-x {
-      left: auto;
-      right: 1px;
-      animation-name: cursorNudgeFlipX;
-    }
-
-    .pointer-cursor-wrap.flip-y {
-      top: auto;
-      bottom: 1px;
-      animation-name: cursorNudgeFlipY;
-    }
-
-    .pointer-cursor-wrap.flip-x.flip-y {
-      animation-name: cursorNudgeFlipXY;
-    }
-
-    .pointer-cursor-svg {
-      width: 25px;
-      height: 25px;
-      display: block;
-      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.62));
-    }
-
-    .pointer-cursor-wrap.flip-x .pointer-cursor-svg {
-      transform: scaleX(-1);
-    }
-
-    .pointer-cursor-wrap.flip-y .pointer-cursor-svg {
-      transform: scaleY(-1);
-    }
-
-    .pointer-cursor-wrap.flip-x.flip-y .pointer-cursor-svg {
-      transform: scale(-1, -1);
+      background: #7dd3fc;
+      border: 2px solid #0f172a;
+      box-shadow:
+        0 0 0 2px rgba(56, 189, 248, 0.55),
+        0 0 14px rgba(56, 189, 248, 0.95);
+      animation: corePulse 1.4s ease-in-out infinite;
     }
 
     @keyframes boxBreath {
       0%,
       100% {
-        border-color: #38bdf8;
+        border-color: rgba(56, 189, 248, 0.86);
         box-shadow:
-          0 0 0 1.5px rgba(15, 23, 42, 0.52),
-          0 0 16px rgba(56, 189, 248, 0.48);
+          0 0 0 1.5px rgba(15, 23, 42, 0.45),
+          0 0 14px rgba(56, 189, 248, 0.45);
       }
       50% {
         border-color: #7dd3fc;
         box-shadow:
-          0 0 0 1.5px rgba(15, 23, 42, 0.55),
-          0 0 26px rgba(56, 189, 248, 0.88);
+          0 0 0 1.5px rgba(15, 23, 42, 0.48),
+          0 0 24px rgba(56, 189, 248, 0.82);
       }
     }
 
-    @keyframes boxRipple {
+    @keyframes boxPropagate {
       0% {
-        opacity: 0.75;
-        transform: scale(0.99);
-      }
-      100% {
-        opacity: 0;
-        transform: scale(1.05);
-      }
-    }
-
-    @keyframes targetPulse {
-      0% {
-        transform: translate(-50%, -50%) scale(0.68);
-        opacity: 0.95;
+        opacity: 0.88;
+        transform: scale(1);
       }
       70% {
-        transform: translate(-50%, -50%) scale(1.55);
-        opacity: 0.16;
+        opacity: 0.22;
       }
       100% {
-        transform: translate(-50%, -50%) scale(1.75);
+        opacity: 0;
+        transform: scale(1.26);
+      }
+    }
+
+    @keyframes radialPropagate {
+      0% {
+        transform: translate(-50%, -50%) scale(0.35);
+        opacity: 0.95;
+      }
+      65% {
+        opacity: 0.28;
+      }
+      100% {
+        transform: translate(-50%, -50%) scale(2.55);
         opacity: 0;
       }
     }
 
-    @keyframes chevronBounceUp {
+    @keyframes corePulse {
       0%,
       100% {
-        transform: translateY(0);
+        transform: translate(-50%, -50%) scale(0.92);
       }
       50% {
-        transform: translateY(5px);
-      }
-    }
-
-    @keyframes chevronBounceDown {
-      0%,
-      100% {
-        transform: translateY(0);
-      }
-      50% {
-        transform: translateY(-5px);
-      }
-    }
-
-    @keyframes cursorNudge {
-      0%,
-      100% {
-        transform: translate(0, 0);
-      }
-      50% {
-        transform: translate(5px, 5px);
-      }
-    }
-
-    @keyframes cursorNudgeFlipX {
-      0%,
-      100% {
-        transform: translate(0, 0);
-      }
-      50% {
-        transform: translate(-5px, 5px);
-      }
-    }
-
-    @keyframes cursorNudgeFlipY {
-      0%,
-      100% {
-        transform: translate(0, 0);
-      }
-      50% {
-        transform: translate(5px, -5px);
-      }
-    }
-
-    @keyframes cursorNudgeFlipXY {
-      0%,
-      100% {
-        transform: translate(0, 0);
-      }
-      50% {
-        transform: translate(-5px, -5px);
+        transform: translate(-50%, -50%) scale(1.12);
       }
     }
   </style>
@@ -320,13 +228,12 @@
           : this.clampRatio(target.y);
 
         if (boxBounds && this.isDiscreteElementBox(boxBounds)) {
-          this.renderBoxIndicator(boxBounds, centerX, centerY);
-        } else {
-          this.renderPointIndicator(centerX, centerY);
+          this.renderBoxPropagation(boxBounds, centerX, centerY);
         }
+        this.renderRadialPropagation(centerX, centerY, Boolean(boxBounds && this.isDiscreteElementBox(boxBounds)));
       }
 
-      renderBoxIndicator(boxBounds, centerX, centerY) {
+      renderBoxPropagation(boxBounds, centerX, centerY) {
         const widthPct = (boxBounds.xmax - boxBounds.xmin) * 100;
         const heightPct = (boxBounds.ymax - boxBounds.ymin) * 100;
 
@@ -337,43 +244,33 @@
         boxEl.style.width = `calc(${widthPct.toFixed(3)}% + 6px)`;
         boxEl.style.height = `calc(${heightPct.toFixed(3)}% + 6px)`;
 
-        const placeAbove = boxBounds.ymax > 0.86;
-        const chevronWrap = document.createElement("div");
-        chevronWrap.className = `box-chevron${placeAbove ? " is-above" : ""}`;
-        chevronWrap.innerHTML = `
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
-            <path d="M12 3L20 14H14.6V21H9.4V14H4L12 3Z" fill="#38bdf8" stroke="#0f172a" stroke-width="1.8" stroke-linejoin="round"/>
-          </svg>
-        `;
+        ["w1", "w2", "w3"].forEach(cls => {
+          const wave = document.createElement("span");
+          wave.className = `box-wave ${cls}`;
+          boxEl.appendChild(wave);
+        });
 
-        boxEl.appendChild(chevronWrap);
         this.stageElement.appendChild(boxEl);
       }
 
-      renderPointIndicator(centerX, centerY) {
+      renderRadialPropagation(centerX, centerY, hasBox) {
         const anchorEl = document.createElement("div");
         anchorEl.className = "target-anchor";
         anchorEl.style.left = `${(centerX * 100).toFixed(3)}%`;
         anchorEl.style.top = `${(centerY * 100).toFixed(3)}%`;
 
-        const ringEl = document.createElement("span");
-        ringEl.className = "target-ring";
-        const dotEl = document.createElement("span");
-        dotEl.className = "target-dot";
+        ["w1", "w2", "w3"].forEach(cls => {
+          const wave = document.createElement("span");
+          wave.className = `ripple-wave ${cls}`;
+          anchorEl.appendChild(wave);
+        });
 
-        const flipX = centerX > 0.78;
-        const flipY = centerY > 0.80;
-        const cursorWrap = document.createElement("div");
-        cursorWrap.className = "pointer-cursor-wrap";
-        if (flipX) cursorWrap.classList.add("flip-x");
-        if (flipY) cursorWrap.classList.add("flip-y");
-        cursorWrap.innerHTML = `
-          <svg class="pointer-cursor-svg" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-            <path d="M1 1L10.2 23.5L13.8 14.8L22.5 11.2L1 1Z" fill="#38bdf8" stroke="#0f172a" stroke-width="1.9" stroke-linejoin="round"/>
-          </svg>
-        `;
+        if (!hasBox) {
+          const core = document.createElement("span");
+          core.className = "target-core";
+          anchorEl.appendChild(core);
+        }
 
-        anchorEl.append(ringEl, dotEl, cursorWrap);
         this.stageElement.appendChild(anchorEl);
       }
 

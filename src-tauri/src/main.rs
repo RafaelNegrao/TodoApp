@@ -2283,7 +2283,7 @@ mod win_screen_snapshot {
         WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
-    const MAX_CAPTURE_WIDTH: i32 = 2560;
+    const MAX_CAPTURE_WIDTH: i32 = 3840;
 
     pub fn capture_monitor_frame(
         raw_hwnd: isize,
@@ -3093,8 +3093,8 @@ NEVER emit both [[APP_CHECKLIST]] and an [[APP_UI]] "todo" component in the same
 - Emit `point_on_screen` ONLY when `current_screen.jpg` is attached AND the user explicitly asks to point, indicate, highlight, mark, locate, or show where something is / where to click.
 - Never emit it for general questions, explanations, summaries, translations, code help, or reading what is on screen.
 - `box_2d` = [ymin, xmin, ymax, xmax], integers 0..1000 normalized to `current_screen.jpg` ([0,0] top-left, [1000,1000] bottom-right). Tightly enclose only the exact button/icon/field/text, no extra margin.
-- If several elements/errors/steps apply, return all of them (up to 8 targets), in the order the user should act.
-  {"type":"point_on_screen","targets":[{"box_2d":[210,740,248,845]},{"box_2d":[320,120,355,260]}]}"#,
+- Default to ONLY 1 exact target. Only return multiple targets (max 4) when the user explicitly asks for multiple elements in the plural. Never mark extra unrequested items.
+  {"type":"point_on_screen","targets":[{"box_2d":[210,740,248,845]}]}"#,
         );
     }
 
@@ -3109,9 +3109,9 @@ NEVER emit both [[APP_CHECKLIST]] and an [[APP_UI]] "todo" component in the same
         has_action_module = true;
         sections.push(
             r#"## Users & tasks
-Hierarchy: Users -> Tasks (status: ongoing|stopped|complete, priority: low|normal|high|urgent, criticality: 0|1|2, startDate, endDate).
+Hierarchy: Users -> Tasks (status: todo|ongoing|complete, priority: low|normal|high|urgent, criticality: 0|1|2, startDate, endDate).
 - {"type":"create_task","title":"...","priority":"low|normal|high|urgent","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD"}
-- {"type":"update_task","taskId":"...","title":"...","status":"ongoing|stopped|complete","priority":"low|normal|high|urgent","criticality":0|1|2}
+- {"type":"update_task","taskId":"...","title":"...","status":"todo|ongoing|complete","priority":"low|normal|high|urgent","criticality":0|1|2}
 - {"type":"select_task","taskId":"...","taskTitle":"..."} | {"type":"delete_task","taskId":"..."} | {"type":"duplicate_task","taskId":"..."}
 - {"type":"create_user","name":"..."} | {"type":"rename_user","userId":"...","newName":"..."} | {"type":"select_user","userName":"..."} | {"type":"delete_user","userId":"..."}"#,
         );
@@ -3178,7 +3178,7 @@ When building from the active task, set "fromTaskCards":true and optionally pass
         has_action_module = true;
         sections.push(
             r#"## Settings & tools
-- {"type":"set_status_filter","filter":"all|ongoing|stopped|complete"}
+- {"type":"set_status_filter","filter":"all|todo|ongoing|complete"}
 - {"type":"open_translator","floating":true} | {"type":"open_settings"}
 - {"type":"update_settings","theme":"claude-dark|light-claude|dracula","cardFontSize":14,"linkStyle":"orthogonal|bezier","linkArrows":true,"translatorMode":"auto|manual"}"#,
         );

@@ -12,6 +12,7 @@ import {
   isTextualAttachment,
   inferMimeFromFileName
 } from "./utils/common.js";
+import { TASK_STATUS_ORDER, normalizeTaskStatus } from "./utils/taskStatus.js";
 import { routeLinkPath } from "./canvas/linkRouting.js";
 import {
   GrokDodecahedronRenderer,
@@ -105,7 +106,8 @@ const LINK_ARROW_HALF_WIDTH = 8;
 
 const STATUS_ORDER = ["ongoing", "stopped", "complete"];
 const STATUS_META = {
-  ongoing: { label: "Ongoing" },
+  todo: { label: "TODO" },
+  ongoing: { label: "In Progress" },
   stopped: { label: "Stopped" },
   complete: { label: "Complete" }
 };
@@ -393,7 +395,12 @@ let clipboardAttachmentState = null;
 let pendingAttachmentReferenceTarget = null;
 
 const TASKS_STATUS_FILTER_KEY = SETTINGS_KEYS.TASKS_STATUS_FILTER;
-let taskStatusFilter = localStorage.getItem(TASKS_STATUS_FILTER_KEY) || "ongoing";
+const storedTaskStatusFilter = localStorage.getItem(TASKS_STATUS_FILTER_KEY);
+let taskStatusFilter = storedTaskStatusFilter === "stopped"
+  ? "todo"
+  : ["all", "todo", "ongoing", "complete"].includes(storedTaskStatusFilter)
+    ? storedTaskStatusFilter
+    : "ongoing";
 
 init().catch(error => console.error("Falha na inicializacao", error));
 
@@ -718,7 +725,7 @@ function defaultState() {
     activeUserId: "user-rafael",
     users: [
       createUser("Rafael", [createMainTask({ id: "task-rafael-tauri", title: "Build Tauri todo app", status: "ongoing", priority: "high" }, 0)]),
-      createUser("Ana", [createMainTask({ id: "task-ana-flow", title: "Review card flow", status: "stopped", priority: "normal" }, 1)]),
+      createUser("Ana", [createMainTask({ id: "task-ana-flow", title: "Review card flow", status: "todo", priority: "normal" }, 1)]),
       createUser("Kelvin", [createMainTask({ id: "task-kelvin-links", title: "Validate connections", status: "complete", priority: "normal" }, 2)]),
       createUser("UI", [createMainTask({ id: "task-ui-polish", title: "Polish sidebar panel", status: "ongoing", priority: "urgent" }, 3)])
     ]
@@ -738,7 +745,7 @@ function createUser(name, tasks = []) {
 function createMainTask(data = {}, index = 0) {
   const id = data.id || makeId("main-task");
   const firstId = `${id}-action-a`;
-  const status = normalizeStatus(data.status);
+  const status = normalizeTaskStatus(data.status || "todo");
   const dates = normalizeDateRange(data.startDate, data.endDate);
 
   return normalizeMainTask({
@@ -862,7 +869,7 @@ function normalizeMainTask(task, index = 0) {
     task.number = state ? getNextGlobalTaskNumber() : (index + 1);
   }
   task.title ||= task.name || `Main task ${index + 1}`;
-  task.status = normalizeStatus(task.status);
+  task.status = normalizeTaskStatus(task.status || "todo");
   task.priority = normalizePriority(task.priority);
   task.criticality = normalizeCriticality(task.criticality);
   task.startDate = dates.startDate;
@@ -1180,7 +1187,7 @@ function renderCanvasMetaOverlay() {
   overlayStartInput.value = dates.startDate;
   overlayEndInput.min = dates.startDate;
   overlayEndInput.value = dates.endDate;
-  overlayStatusInput.value = normalizeStatus(task.status);
+  overlayStatusInput.value = normalizeTaskStatus(task.status);
   const criticality = normalizeCriticality(task.criticality);
   overlayCriticalityInput.value = String(criticality);
   overlayCriticalityControl.className = `overlay-criticality crit-${criticality}`;
@@ -1192,7 +1199,7 @@ function updateActiveTaskMetaFromOverlay() {
   const dates = enforceDateRangeInputs(overlayStartInput, overlayEndInput);
   task.startDate = dates.startDate;
   task.endDate = dates.endDate;
-  task.status = normalizeStatus(overlayStatusInput.value);
+  task.status = normalizeTaskStatus(overlayStatusInput.value);
   task.criticality = normalizeCriticality(overlayCriticalityInput.value);
   saveState();
   renderUserTasks();
@@ -3136,7 +3143,7 @@ function renderUserTasks() {
   }
 
   user.tasks.forEach(task => {
-    const status = normalizeStatus(task.status);
+    const status = normalizeTaskStatus(task.status);
     if (taskStatusFilter !== "all" && status !== taskStatusFilter) {
       return;
     }
@@ -3514,9 +3521,9 @@ function taskSortComparator(criterion) {
       return (a, b) =>
         PRIORITY_ORDER.indexOf(normalizePriority(b.priority)) - PRIORITY_ORDER.indexOf(normalizePriority(a.priority));
     case "status":
-      // Ongoing, stopped, complete.
+      // TODO, in progress, complete.
       return (a, b) =>
-        STATUS_ORDER.indexOf(normalizeStatus(a.status)) - STATUS_ORDER.indexOf(normalizeStatus(b.status));
+        TASK_STATUS_ORDER.indexOf(normalizeTaskStatus(a.status)) - TASK_STATUS_ORDER.indexOf(normalizeTaskStatus(b.status));
     case "start":
       return (a, b) => String(a.startDate || "").localeCompare(String(b.startDate || ""));
     case "end":
@@ -3596,7 +3603,7 @@ function getSearchResults(query) {
       const taskHaystack = normalizeSearchText([
         user.name,
         task.title,
-        STATUS_META[normalizeStatus(task.status)].label,
+        STATUS_META[normalizeTaskStatus(task.status)].label,
         PRIORITY_META[normalizePriority(task.priority)].label
       ].join(" "));
 
@@ -3608,7 +3615,7 @@ function getSearchResults(query) {
           userName: user.name,
           taskId: task.id,
           title: task.title,
-          status: normalizeStatus(task.status),
+          status: normalizeTaskStatus(task.status),
           context: user.name
         });
       }
@@ -4768,7 +4775,7 @@ function createInstantTaskAndFocusRoot() {
   const task = createMainTask(
     {
       title: "Nova task",
-      status: "ongoing",
+      status: "todo",
       priority: "normal"
     },
     user.tasks.length
@@ -4826,7 +4833,7 @@ function openTaskDialog(mode = "create-task", userId = null, taskId = null) {
   canvasEndInput.min = dates.startDate;
   canvasEndInput.value = dates.endDate;
   canvasPriorityInput.value = mode === "create-task" ? "normal" : normalizePriority(task?.priority);
-  canvasStatusInput.value = mode === "create-task" ? "ongoing" : normalizeStatus(task?.status);
+  canvasStatusInput.value = mode === "create-task" ? "todo" : normalizeTaskStatus(task?.status);
   canvasModal.hidden = false;
   requestAnimationFrame(() => (mode.includes("user") ? canvasOwnerInput : canvasNameInput).focus());
 }
@@ -4858,7 +4865,7 @@ function saveTaskDialog(event) {
   const dates = enforceDateRangeInputs(canvasStartInput, canvasEndInput);
   const data = {
     title: (canvasNameInput.value.trim() || "New main task").slice(0, 56),
-    status: normalizeStatus(canvasStatusInput.value),
+    status: normalizeTaskStatus(canvasStatusInput.value),
     priority: normalizePriority(canvasPriorityInput.value),
     startDate: dates.startDate,
     endDate: dates.endDate
@@ -4910,7 +4917,7 @@ function openTaskEditPopup(anchorEl, userId, taskId) {
   popup.querySelector("#tepEndInput").min = dates.startDate;
   popup.querySelector("#tepEndInput").value = dates.endDate;
   popup.querySelector("#tepPriorityInput").value = normalizePriority(task.priority);
-  popup.querySelector("#tepStatusInput").value = normalizeStatus(task.status);
+  popup.querySelector("#tepStatusInput").value = normalizeTaskStatus(task.status);
 
   popup.hidden = false;
 
@@ -4945,7 +4952,7 @@ function saveTaskEditPopup(event) {
   task.startDate = dates.startDate;
   task.endDate = dates.endDate;
   task.priority = normalizePriority(popup.querySelector("#tepPriorityInput").value);
-  task.status = normalizeStatus(popup.querySelector("#tepStatusInput").value);
+  task.status = normalizeTaskStatus(popup.querySelector("#tepStatusInput").value);
   syncFirstNodeTitleWithTask(task, previousTitle);
 
   closeTaskEditPopup();
@@ -10199,53 +10206,18 @@ function initAiTranslatorPanel() {
 
   const CHAT_SEND_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></svg>`;
   const CHAT_STOP_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" /></svg>`;
-  let chatSendAiLoader = null;
-  let chatSendAiCanvas = null;
 
   function syncChatSendButtonState() {
     if (!chatSendBtn) return;
     chatSendBtn.disabled = false;
-    const useEyesSend = getSelectedAiIconStyle() === "flat-eyes";
-    chatSendBtn.classList.toggle("is-stop", chatBusy && !useEyesSend);
-    chatSendBtn.classList.toggle("has-ai-eyes", useEyesSend);
+    chatSendBtn.classList.toggle("is-stop", chatBusy);
+    chatSendBtn.classList.remove("has-ai-eyes");
     chatSendBtn.type = chatBusy ? "button" : "submit";
     chatSendBtn.title = chatBusy ? "Parar requisição" : "Send message (Enter)";
     chatSendBtn.setAttribute("aria-label", chatBusy ? "Parar requisição" : "Send message");
-
-    if (useEyesSend) {
-      if (!chatSendAiCanvas || !chatSendBtn.contains(chatSendAiCanvas)) {
-        chatSendAiLoader?.stop();
-        chatSendBtn.innerHTML = `<canvas class="ai-send-eyes-canvas" aria-hidden="true"></canvas>`;
-        chatSendAiCanvas = chatSendBtn.querySelector(".ai-send-eyes-canvas");
-        chatSendAiLoader = new GrokDodecahedronRenderer(chatSendAiCanvas, { size: 30, speed: 1, intensity: 1 });
-        chatSendAiLoader.start();
-      }
-      chatSendAiLoader?.setState({ speed: chatBusy ? 1.65 : 1 });
-      const isHovered = chatSendBtn.matches(":hover");
-      chatSendAiLoader?.setArrowMorph(isHovered && !chatBusy);
-      chatSendAiLoader?.setStopMorph(isHovered && chatBusy);
-    } else {
-      chatSendAiLoader?.stop();
-      chatSendAiLoader = null;
-      chatSendAiCanvas = null;
-      chatSendBtn.innerHTML = chatBusy ? CHAT_STOP_ICON_SVG : CHAT_SEND_ICON_SVG;
-    }
+    chatSendBtn.innerHTML = chatBusy ? CHAT_STOP_ICON_SVG : CHAT_SEND_ICON_SVG;
   }
 
-  chatSendBtn?.addEventListener("mouseenter", () => {
-    chatSendAiLoader?.setArrowMorph(!chatBusy);
-    chatSendAiLoader?.setStopMorph(chatBusy);
-  });
-  chatSendBtn?.addEventListener("mouseleave", () => {
-    chatSendAiLoader?.setArrowMorph(false);
-    chatSendAiLoader?.setStopMorph(false);
-  });
-  chatInput?.addEventListener("input", () => {
-    chatSendAiLoader?.triggerTypingPulse();
-  });
-  window.addEventListener("app:ai-icon-style-changed", () => {
-    syncChatSendButtonState();
-  });
   syncChatSendButtonState();
 
   function stopActiveChatRequest() {
@@ -11060,14 +11032,6 @@ function initAiTranslatorPanel() {
   syncDirectionUi();
   applyTranslatorModeUi();
 
-  const translateGrokLoaders = translateView
-    ? Array.from(translateView.querySelectorAll(".grok-canvas-translate")).map(canvas => {
-      const loader = new GrokDodecahedronRenderer(canvas, { size: 22, speed: 0.35, intensity: 0.52 });
-      loader.start();
-      return loader;
-    })
-    : [];
-
   function setTranslateStatus(stateName, label) {
     const isBusy = stateName === "busy";
     if (trStatusDot) {
@@ -11083,10 +11047,6 @@ function initAiTranslatorPanel() {
       }
     }
     translateView?.classList.toggle("is-thinking", isBusy);
-    translateGrokLoaders.forEach(loader => {
-      loader.setState(isBusy ? { speed: 1.5, intensity: 1 } : { speed: 0.35, intensity: 0.52 });
-      loader.start();
-    });
   }
 
   function scheduleRealtimeTranslation(delayMs = 320) {
@@ -12268,16 +12228,20 @@ function initAiTranslatorPanel() {
         deduplicateInteractiveBlocks(msg.uiComponents, msg.checklist);
 
       if (isModel && Array.isArray(visibleUiComponents) && visibleUiComponents.length > 0) {
-        const uiRenderer = new ChatUiRenderer({
-          onSendMessage: txt => sendChatMessage(txt),
-          onRunAction: act => runSingleAiAppAction(act, { cardRefs: new Map() }),
-          onSaveSessions: () => saveChatSessions(),
-          renderMarkdown: txt => renderRichChatMarkdown(txt)
-        });
-        const uiEl = uiRenderer.renderList(visibleUiComponents);
-        if (uiEl) {
-          row.appendChild(uiEl);
-          revealTargets.push(uiEl);
+        try {
+          const uiRenderer = new ChatUiRenderer({
+            onSendMessage: txt => sendChatMessage(txt),
+            onRunAction: act => runSingleAiAppAction(act, { cardRefs: new Map() }),
+            onSaveSessions: () => saveChatSessions(),
+            renderMarkdown: txt => renderAiMarkdownHtml(txt)
+          });
+          const uiEl = uiRenderer.renderList(visibleUiComponents);
+          if (uiEl) {
+            row.appendChild(uiEl);
+            revealTargets.push(uiEl);
+          }
+        } catch (uiErr) {
+          console.warn("Falha ao renderizar componente interativo no chat:", uiErr);
         }
       }
 
@@ -12750,13 +12714,13 @@ function initAiTranslatorPanel() {
     });
     const reqId = ++activeChatRequestId;
     chatBusy = true;
-    chatSendAiLoader?.setMood("thinking");
     chatHasUnread = false;
-    syncChatSendButtonState();
-    updateChatTopbarIndicator();
-    renderChatMessages();
 
     try {
+      syncChatSendButtonState();
+      updateChatTopbarIndicator();
+      renderChatMessages();
+
       let reply = "";
       let usedModel = "";
       let promptTokens = 0;
@@ -12792,18 +12756,7 @@ function initAiTranslatorPanel() {
                 screenMime = compressed.mime_type;
                 finalScreenB64 = compressed.data_base64;
               }
-              const previewCompressed = await compressImageDataUrl(
-                rawScreenDataUrl,
-                "image/png",
-                1280
-              );
-              if (previewCompressed?.data_base64) {
-                sharedScreenPointerService.setLastCapturedPreview(
-                  `data:${previewCompressed.mime_type || "image/jpeg"};base64,${previewCompressed.data_base64}`
-                );
-              } else {
-                sharedScreenPointerService.setLastCapturedPreview(`data:${screenMime};base64,${finalScreenB64}`);
-              }
+              sharedScreenPointerService.setLastCapturedPreview(rawScreenDataUrl);
               const lastMsg = payloadMessages[payloadMessages.length - 1];
               if (lastMsg && lastMsg.role === "user") {
                 lastMsg.attachments = [
@@ -12979,15 +12932,9 @@ function initAiTranslatorPanel() {
         completionTokens,
         totalTokens
       });
-      if (proposal && proposalRequiresPermission(proposal)) {
-        chatSendAiLoader?.setMood("alert", { durationMs: 5000 });
-      } else {
-        chatSendAiLoader?.setMood("happy", { durationMs: 3800 });
-      }
     } catch (err) {
       if (reqId !== activeChatRequestId) return;
       const errMsg = String(err?.message || err);
-      chatSendAiLoader?.setMood("angry", { durationMs: 5000 });
       persistenceService.logAiActivity({
         kind: "chat",
         model: "",
@@ -13395,7 +13342,7 @@ async function runSingleAiAppAction(action, ctx) {
         id: makeId("board"),
         number: nextNum,
         title,
-        status: normalizeStatus(action.status || "ongoing"),
+        status: normalizeTaskStatus(action.status || "todo"),
         priority: normalizePriority(action.priority || "normal"),
         criticality: clamp(Number(action.criticality ?? 0), 0, 2),
         startDate: action.startDate || "",
@@ -13423,7 +13370,7 @@ async function runSingleAiAppAction(action, ctx) {
         task.title = String(action.title).trim();
         if (task.nodes[0]) task.nodes[0].title = task.title;
       }
-      if (action.status) task.status = normalizeStatus(action.status);
+      if (action.status) task.status = normalizeTaskStatus(action.status);
       if (action.priority) task.priority = normalizePriority(action.priority);
       if (action.criticality !== undefined) task.criticality = clamp(Number(action.criticality), 0, 2);
       if (action.startDate !== undefined) task.startDate = String(action.startDate || "");
@@ -13840,7 +13787,7 @@ async function runSingleAiAppAction(action, ctx) {
     }
 
     case "set_status_filter": {
-      const f = ["all", "ongoing", "stopped", "complete"].includes(action.filter) ? action.filter : "all";
+      const f = ["all", "todo", "ongoing", "complete"].includes(action.filter) ? action.filter : "all";
       taskStatusFilter = f;
       localStorage.setItem(TASKS_STATUS_FILTER_KEY, f);
       tasksStatusFilter?.querySelectorAll("[data-filter]").forEach(btn => {

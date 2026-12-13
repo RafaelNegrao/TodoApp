@@ -3744,11 +3744,6 @@ body.translator-floating-mode .attachments-popup {
   transition: background var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out);
 }
 
-.user-task-card.status-stopped {
-  --user-task-bg: rgba(var(--blue-rgb), 0.24);
-  --user-task-hover-bg: rgba(var(--blue-rgb), 0.31);
-}
-
 .user-task-card.status-complete {
   --user-task-bg: var(--task-complete-bg);
   --user-task-hover-bg: var(--task-complete-hover-bg);
@@ -3800,14 +3795,6 @@ body.translator-floating-mode .attachments-popup {
 
 .user-task-card:not(.active):hover {
   opacity: 0.95;
-}
-
-.user-task-card.status-stopped:not(.active) {
-  opacity: 0.72;
-}
-
-.user-task-card.status-stopped:not(.active):hover {
-  opacity: 0.92;
 }
 
 .user-task-card.status-complete:not(.active) {
@@ -5198,14 +5185,6 @@ body.translator-floating-mode .ai-tone-bar {
   pointer-events: auto;
 }
 
-body.translator-floating-mode .ai-translate-thinking-float {
-  display: none !important;
-}
-
-body.translator-floating-mode .ai-translate-thinking-side {
-  display: inline-grid;
-}
-
 body.translator-floating-mode .ai-tone-labels {
   display: contents;
 }
@@ -5865,34 +5844,6 @@ body.translator-floating-mode .ai-translate-boxes-wrap {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Indicador animado 3D estilo Grok no tradutor (sempre animado; mais rapido e claro ao traduzir) */
-.ai-translate-thinking {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  opacity: 0.78;
-  transform: scale(0.96);
-  pointer-events: none;
-  transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-spring);
-}
-
-.grok-canvas-translate {
-  width: 22px;
-  height: 22px;
-  display: block;
-}
-
-.ai-translate-thinking-float {
-  display: none;
-}
-
-.ai-translate-view.is-thinking .ai-translate-thinking {
-  opacity: 1;
-  transform: scale(1.06);
 }
 
 .ai-mini-btn {
@@ -6828,25 +6779,6 @@ body.translator-floating-mode .ai-translate-boxes-wrap {
 .ai-chat-send:hover:not(:disabled) {
   filter: brightness(1.12);
   transform: scale(1.04);
-}
-
-.ai-chat-send.has-ai-eyes {
-  width: 30px;
-  height: 30px;
-  background: transparent;
-  overflow: hidden;
-}
-
-.ai-chat-send.has-ai-eyes:hover:not(:disabled) {
-  filter: none;
-  transform: scale(1.08);
-}
-
-.ai-send-eyes-canvas {
-  width: 30px;
-  height: 30px;
-  display: block;
-  pointer-events: none;
 }
 
 .ai-chat-send:disabled {
