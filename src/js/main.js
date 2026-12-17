@@ -33,7 +33,6 @@ import {
   isDestructiveAction,
   proposalRequiresPermission,
   describeAiAction,
-  shouldAutoCaptureScreen,
   collectRelevantAppAttachments,
   executeAiActionPlan
 } from "./ai/aiAppAgent.js";
@@ -10451,8 +10450,8 @@ function initAiTranslatorPanel() {
     chatScreenVisionBtn.classList.toggle("is-active", alwaysSeeScreen);
     chatScreenVisionBtn.setAttribute("aria-pressed", String(alwaysSeeScreen));
     chatScreenVisionBtn.title = alwaysSeeScreen
-      ? "Sempre ver a tela: ATIVO (envia captura da tela em toda mensagem · clique para desativar)"
-      : "Sempre ver a tela: DESATIVADO (só captura a tela quando você pedir na mensagem · clique para ativar)";
+      ? "Ver a tela: LIGADO (envia captura da tela nas mensagens · clique para desligar)"
+      : "Ver a tela: DESLIGADO (não captura a tela · clique para ligar)";
   }
 
   if (chatScreenVisionBtn) {
@@ -10473,19 +10472,12 @@ function initAiTranslatorPanel() {
   const AI_CHAT_MODEL_KEY = "todocompanion.settings.aiChatModel";
   const AI_CHAT_MODEL_OPTIONS = [
     { value: "auto", label: "Auto", desc: "Cascata automática com fallback" },
-    { value: "gemini-flash-latest", label: "Gemini Flash", desc: "Mais recente e equilibrado" },
-    { value: "gemini-3.8-flash", label: "Gemini 3.8 Flash", desc: "Alta velocidade e raciocínio" },
-    { value: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", desc: "Próxima geração" },
-    { value: "gemini-3.6-flash", label: "Gemini 3.6 Flash", desc: "Rápido para tarefas gerais" },
     { value: "gemini-3-flash-preview", label: "Gemini 3 Flash", desc: "Raciocínio avançado e rápido" },
-    { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash", desc: "Estável e versátil" },
-    { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Lite", desc: "Leve e econômico" },
-    { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Lite", desc: "Respostas ultrarrápidas" },
-    { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Lite", desc: "Baixo custo de tokens" },
-    { value: "gemini-4-neon", label: "Gemini 4 Neon", desc: "Nova geração 4 (sem cota publicada)" },
-    { value: "gemini-4-carbon", label: "Gemini 4 Carbon", desc: "Nova geração 4 (sem cota publicada)" },
-    { value: "gemini-4-argon", label: "Gemini 4 Argon", desc: "Nova geração 4 (sem cota publicada)" },
-    { value: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", desc: "Máxima qualidade de raciocínio" }
+    { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite", desc: "Respostas ultrarrápidas" },
+    { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite", desc: "Leve e econômico" },
+    { value: "gemini-3.6-flash", label: "Gemini 3.6 Flash", desc: "Rápido para tarefas gerais" },
+    { value: "gemini-3.8-flash", label: "Gemini 3.8 Flash", desc: "Alta velocidade e raciocínio" },
+    { value: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", desc: "Próxima geração" }
   ];
   const chatModelBtn = document.getElementById("aiChatModelBtn");
   const chatModelLabel = document.getElementById("aiChatModelLabel");
@@ -10510,7 +10502,7 @@ function initAiTranslatorPanel() {
       }
       const availCount = all.filter(x => x.status === "available").length;
       if (availCount > 0) {
-        return { status: "available", remaining_seconds: 0, quota_label: `${availCount} com cota` };
+        return { status: "available", remaining_seconds: 0, quota_label: `${availCount}/${all.length}` };
       }
       const hasCool = all.some(x => x.status === "cooldown");
       return { status: hasCool ? "cooldown" : "exhausted", remaining_seconds: 0, quota_label: "Sem cota" };
@@ -10586,15 +10578,18 @@ function initAiTranslatorPanel() {
       const qStatus = q.status || "available";
       const badgeLabel = q.quota_label || (
         opt.value === "auto"
-          ? "Ativo"
+          ? "Auto"
           : qStatus === "exhausted"
             ? "Sem cota"
             : qStatus === "unavailable"
               ? "Indisponível"
               : qStatus === "checking"
-                ? "Verificando..."
-                : "Com cota"
+                ? "..."
+                : ""
       );
+      const badgeHtml = badgeLabel
+        ? `<span class="ai-model-quota-badge quota-${escapeHtml(qStatus)}">${escapeHtml(badgeLabel)}</span>`
+        : "";
       btn.className = `ai-model-option${isSelected ? " selected" : ""}`;
       btn.setAttribute("aria-selected", String(isSelected));
       btn.innerHTML = `
@@ -10602,7 +10597,7 @@ function initAiTranslatorPanel() {
           <span class="ai-model-option-title-row">
             <span class="ai-model-quota-dot quota-${escapeHtml(qStatus)}" aria-hidden="true"></span>
             <span class="ai-model-option-name">${escapeHtml(opt.label)}</span>
-            <span class="ai-model-quota-badge quota-${escapeHtml(qStatus)}">${escapeHtml(badgeLabel)}</span>
+            ${badgeHtml}
           </span>
           <span class="ai-model-option-desc">${escapeHtml(opt.desc)}</span>
         </span>
@@ -12758,8 +12753,7 @@ function initAiTranslatorPanel() {
     }
 
     const willCaptureScreen = Boolean(
-      currentMode === "chat" &&
-      (alwaysSeeScreen || shouldAutoCaptureScreen(text, session.messages))
+      currentMode === "chat" && alwaysSeeScreen
     );
 
     session.messages.push({

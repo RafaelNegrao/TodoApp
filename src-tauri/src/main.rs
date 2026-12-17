@@ -1195,19 +1195,12 @@ const GEMINI_MODEL_CASCADE: &[&str] = &[
 ];
 
 const SIDE_CHAT_MODEL_CASCADE: &[&str] = &[
-    "gemini-flash-latest",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
-    "gemini-3.6-flash",
-    "gemini-3-flash-preview",
-    "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-4-neon",
-    "gemini-4-carbon",
-    "gemini-4-argon",
-    "gemini-3.1-pro-preview",
 ];
 
 const VISION_GROUNDING_MODELS: &[&str] = &[
@@ -1428,7 +1421,7 @@ fn probe_single_model_live(key: &str, model: &str) -> ModelQuotaStatus {
                 model: model.to_string(),
                 status: "available".to_string(),
                 remaining_seconds: 0,
-                quota_label: format!("Com cota · {}", model_daily_quota_label(model)),
+                quota_label: model_daily_quota_label(model).to_string(),
             }
         }
         Err(ureq::Error::Status(code, resp)) => {
@@ -1469,7 +1462,7 @@ fn probe_single_model_live(key: &str, model: &str) -> ModelQuotaStatus {
                     model: model.to_string(),
                     status: "available".to_string(),
                     remaining_seconds: 0,
-                    quota_label: format!("Com cota · {}", model_daily_quota_label(model)),
+                    quota_label: model_daily_quota_label(model).to_string(),
                 }
             }
         }
